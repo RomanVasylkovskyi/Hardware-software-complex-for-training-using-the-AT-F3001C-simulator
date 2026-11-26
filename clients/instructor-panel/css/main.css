@@ -1313,6 +1313,10 @@ main.dashboard-grid {
   display: none !important;
 }
 
+#card-journal {
+  display: none !important;
+}
+
 body.mode-all main.dashboard-grid {
   grid-template-columns: 1fr 1fr;
   grid-template-rows: 1.25fr 1fr;
@@ -1363,7 +1367,8 @@ body.mode-pfd main.dashboard-grid,
 body.mode-nd main.dashboard-grid,
 body.mode-standby main.dashboard-grid,
 body.mode-engine main.dashboard-grid,
-body.mode-settings main.dashboard-grid {
+body.mode-settings main.dashboard-grid,
+body.mode-journal main.dashboard-grid {
   grid-template-columns: 1fr !important;
   grid-template-rows: 1fr !important;
   padding: 0 !important;
@@ -3044,4 +3049,166 @@ body.mode-settings .hud-alerts-column {
 #nd-map .leaflet-control-attribution {
   font-size: 9px;
   line-height: 1.2;
+}
+
+
+/* ================= FLIGHT JOURNAL (CSV) & END-TO-END LATENCY ================= */
+body.mode-journal #card-pfd,
+body.mode-journal #card-nd,
+body.mode-journal #card-standby,
+body.mode-journal #card-engine,
+body.mode-journal #card-analysis {
+  display: none !important;
+}
+body.mode-journal #card-journal {
+  display: flex !important;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+}
+
+.journal-view {
+  max-width: 1100px;
+}
+
+/* The view scrolls as a whole; its tables must keep their full height. */
+.journal-view > * {
+  flex-shrink: 0;
+}
+
+.journal-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px 18px;
+}
+
+.journal-form .journal-notes {
+  grid-column: 1 / -1;
+}
+
+.journal-input {
+  background: #050a14;
+  border: 1px solid #1e3a63;
+  color: #e2e8f0;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  padding: 8px 10px;
+  border-radius: 4px;
+  resize: vertical;
+  user-select: text;
+}
+
+.journal-input:focus {
+  outline: none;
+  border-color: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.3);
+}
+
+.journal-input:disabled {
+  opacity: 0.6;
+}
+
+.journal-error {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: #fecaca;
+  background: rgba(127, 29, 29, 0.35);
+  border-left: 3px solid var(--avionics-red);
+  padding: 8px 12px;
+  border-radius: 3px;
+}
+
+.journal-table-wrap {
+  overflow-x: auto;
+  border: 1px solid #16243a;
+  border-radius: 4px;
+}
+
+.journal-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: #e2e8f0;
+  user-select: text;
+}
+
+.journal-table th {
+  text-align: left;
+  color: #94a3b8;
+  font-weight: 700;
+  background: #050a14;
+  padding: 8px 10px;
+  border-bottom: 1px solid #16243a;
+  white-space: nowrap;
+}
+
+.journal-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid rgba(20, 33, 54, 0.8);
+  white-space: nowrap;
+}
+
+.journal-table td.num {
+  text-align: right;
+}
+
+.journal-table td.empty {
+  color: var(--text-dim);
+  text-align: center;
+}
+
+.journal-table a {
+  color: var(--avionics-cyan);
+  margin-right: 8px;
+  text-decoration: none;
+}
+
+.journal-table a:hover {
+  text-decoration: underline;
+}
+
+.journal-table tr.recording td:first-child {
+  color: var(--avionics-red);
+}
+
+.journal-hint code {
+  color: #38bdf8;
+}
+
+/* Header space is tight: the indicator only appears while a journal is being recorded. */
+.hdr-rec:not(.recording) {
+  display: none;
+}
+
+.hdr-rec {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+  background: transparent;
+  border: 1px solid #1e2e4a;
+  border-radius: 3px;
+  padding: 2px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.hdr-rec.recording {
+  color: #fecaca;
+  background: rgba(127, 29, 29, 0.6);
+  border-color: var(--avionics-red);
+  animation: hdrRecBlink 1.2s steps(2, start) infinite;
+}
+
+@keyframes hdrRecBlink {
+  to { border-color: transparent; }
+}
+
+@media (max-width: 760px) {
+  .journal-form {
+    grid-template-columns: 1fr;
+  }
 }

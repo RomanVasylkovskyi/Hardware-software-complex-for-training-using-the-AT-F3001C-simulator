@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
   
   <!-- Custom Avionics CSS -->
-  <link rel="stylesheet" href="css/main.css?v=35" />
+  <link rel="stylesheet" href="css/main.css?v=36" />
 </head>
 <body>
   <!-- HEADER / SYSTEM STATUS BAR -->
@@ -47,6 +47,7 @@
       <div class="hdr-health" aria-label="Стан з'єднання та сервісів">
         <span id="approach-status-badge" class="status-pill status-neutral hdr-approach hidden">APR</span>
         <span id="conn-status-badge" class="hdr-conn" title="З'єднання панелі з сервером">CONNECTING</span>
+        <button id="btn-journal-rec" class="hdr-rec" type="button" title="Журнал польоту не записується. Натисніть, щоб відкрити журнал">REC</button>
         <span id="stat-latency-val" class="hdr-metric" title="Затримка до сервера (RTT/2)">-- ms</span>
         <span id="stat-hz-val" class="hdr-metric" title="Частота оновлення панелі">-- Hz</span>
         <span id="pill-telemetry" class="service-pill offline" title="Телеметрія: OFFLINE">TLM</span>
@@ -61,6 +62,7 @@
       <button class="nav-tab-btn" data-view="nd" title="Навігаційний дисплей карти (ND)">ND КАРТА</button>
       <button class="nav-tab-btn" data-view="standby" title="Резервні дублюючі прилади">ДУБЛЮЮЧІ</button>
       <button class="nav-tab-btn" data-view="engine" title="Контроль силової установки (EIS)">ДВИГУН (EIS)</button>
+      <button class="nav-tab-btn" data-view="journal" id="btn-tab-journal" title="Журнал польоту (CSV) та заміри затримки">ЖУРНАЛ</button>
       <button class="nav-tab-btn" data-view="settings" id="btn-tab-settings" title="Налаштування джерела даних та реплею">НАЛАШТУВАННЯ</button>
     </nav>
   </header>
@@ -481,6 +483,96 @@
         </div>
       </div>
     </div>
+
+    <!-- PANEL 6: FLIGHT JOURNAL (CSV) & END-TO-END LATENCY -->
+    <div class="panel-card" id="card-journal">
+      <div class="panel-body settings-page-body-flat">
+        <div class="settings-view-container">
+          <div class="settings-mode-view journal-view">
+
+            <div class="settings-view-header">
+              <span class="settings-view-tag">ЖУРНАЛ ПОЛЬОТУ &bull; CSV</span>
+              <h2 class="settings-view-title">ЗАПИС ТРЕНУВАЛЬНОГО ПОЛЬОТУ</h2>
+            </div>
+
+            <div class="settings-view-body">
+              <div class="journal-form">
+                <label class="flat-form-field">
+                  <span class="flat-label">Курсант:</span>
+                  <input id="journal-student" class="journal-input" type="text" maxlength="120" autocomplete="off" />
+                </label>
+                <label class="flat-form-field">
+                  <span class="flat-label">Вправа / сценарій:</span>
+                  <input id="journal-scenario" class="journal-input" type="text" maxlength="120" autocomplete="off" placeholder="напр. Коло UKLL RWY 13, нормальний захід" />
+                </label>
+                <label class="flat-form-field journal-notes">
+                  <span class="flat-label">Примітки інструктора:</span>
+                  <textarea id="journal-notes" class="journal-input" maxlength="1000" rows="2"></textarea>
+                </label>
+              </div>
+
+              <div class="flat-data-rows">
+                <div class="flat-data-row">
+                  <span class="flat-label">Стан запису:</span>
+                  <span id="journal-state" class="flat-val">nodata</span>
+                </div>
+                <div class="flat-data-row">
+                  <span class="flat-label">Записано рядків (телеметрія / події / затримка):</span>
+                  <span id="journal-counts" class="flat-val font-mono">nodata</span>
+                </div>
+              </div>
+              <div id="journal-error" class="journal-error hidden" role="alert"></div>
+            </div>
+
+            <div class="settings-view-footer">
+              <div class="settings-actions">
+                <button id="btn-journal-start" class="btn-action primary">&#9679; ПОЧАТИ ЗАПИС</button>
+                <button id="btn-journal-stop" class="btn-action danger" disabled>&#9209; ЗУПИНИТИ</button>
+              </div>
+            </div>
+
+            <div class="settings-view-header">
+              <span class="settings-view-tag">ЗАПИСАНІ СЕСІЇ</span>
+              <h2 class="settings-view-title">ФАЙЛИ ЖУРНАЛУ НА СЕРВЕРІ</h2>
+            </div>
+            <div class="journal-table-wrap">
+              <table class="journal-table">
+                <thead>
+                  <tr><th>Сесія (UTC)</th><th>Курсант</th><th>Сценарій</th><th>Трив., с</th><th>Рядків</th><th>Оцінка посадки</th><th>Файли</th></tr>
+                </thead>
+                <tbody id="journal-sessions-body"></tbody>
+              </table>
+            </div>
+
+            <div class="settings-view-header">
+              <span class="settings-view-tag">ЗАТРИМКА ВІД КІНЦЯ ДО КІНЦЯ</span>
+              <h2 class="settings-view-title">UDP-ПАКЕТ &rarr; КАДР НА ЕКРАНІ, МС</h2>
+            </div>
+            <div class="flat-data-rows">
+              <div class="flat-data-row">
+                <span class="flat-label">Сервіс телеметрії &rarr; шлюз (n / середнє / p95 / макс):</span>
+                <span id="latency-ingest" class="flat-val font-mono">nodata</span>
+              </div>
+            </div>
+            <div class="journal-table-wrap">
+              <table class="journal-table">
+                <thead>
+                  <tr><th>Екран</th><th>Вигляд</th><th>n</th><th>Середнє</th><th>p50</th><th>p95</th><th>Макс</th><th>Сервер</th><th>Мережа</th><th>Відмальов.</th><th>Гц</th><th>&plusmn;синхр.</th></tr>
+                </thead>
+                <tbody id="latency-clients-body"></tbody>
+              </table>
+            </div>
+            <p class="flat-desc-text journal-hint">
+              Назву екрана задає параметр <code>?device=Планшет%201</code> в адресі сторінки. Заміри за час запису зберігаються в <code>latency.csv</code> сесії.
+            </p>
+            <div class="settings-actions">
+              <button id="btn-latency-reset" class="btn-action danger">СКИНУТИ СТАТИСТИКУ</button>
+            </div>
+
+          </div>
+        </div>
+      </div>
+    </div>
   </main>
 
   <!-- Leaflet JS -->
@@ -518,6 +610,8 @@
   <script src="js/engine.js?v=29"></script>
   <script src="js/alerts.js?v=29"></script>
   <script src="js/settings.js?v=32"></script>
-  <script src="js/app.js?v=33"></script>
+  <script src="js/latency_probe.js?v=2"></script>
+  <script src="js/journal.js?v=1"></script>
+  <script src="js/app.js?v=34"></script>
 </body>
 </html>

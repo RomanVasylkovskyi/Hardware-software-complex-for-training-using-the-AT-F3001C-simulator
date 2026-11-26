@@ -161,6 +161,7 @@
     centerline_offset_m: 'Відхилення', roll_at_touchdown_deg: 'Крен торкання',
     category: 'Категорія', calculation_method: 'Метод',
     touchdown_id: 'Торкання №', detection_method: 'Метод виявлення',
+    vfe_kt: 'VFE', flap_deg: 'Закрилки',
   };
   // Path segments that only group children and add nothing to the label.
   const SILENT_SEGMENTS = new Set(['details', 'breakdown']);
@@ -481,6 +482,10 @@
       this.latest = null;
       this.dirty = true;
       this.lastRender = 0;
+      // End-to-end latency of this screen; the page renders on its own schedule (tick).
+      this.probe = typeof LatencyProbe !== 'undefined'
+        ? new LatencyProbe({ getView: () => 'student', autoPaint: false })
+        : null;
       this.tick = this.tick.bind(this);
       requestAnimationFrame(this.tick);
       this.connect();
@@ -498,7 +503,10 @@
         this.scheduleReconnect();
         return;
       }
-      this.ws.onopen = () => this.panel.setConnection('ok', 'онлайн');
+      this.ws.onopen = () => {
+        this.panel.setConnection('ok', 'онлайн');
+        if (this.probe) this.probe.attach(this.ws);
+      };
       this.ws.onmessage = (event) => {
         let payload;
         try {
@@ -507,12 +515,18 @@
           console.warn('[student] Malformed message ignored:', e);
           return;
         }
+        if (payload && payload.type === 'pong') {
+          if (this.probe) this.probe.onPong(payload);
+          return;
+        }
         if (!payload || payload.type !== 'telemetry_snapshot') return;
+        if (this.probe) this.probe.onPayload(payload);
         this.latest = payload;
         this.dirty = true;
       };
       this.ws.onerror = (e) => console.warn('[student] WebSocket error:', e);
       this.ws.onclose = () => {
+        if (this.probe) this.probe.detach();
         this.panel.setConnection('bad', 'немає з’єднання');
         // Never keep showing the last frame as if it were current.
         this.latest = null;
@@ -535,6 +549,7 @@
         this.lastRender = now;
         try {
           this.panel.render(this.latest);
+          if (this.probe) this.probe.markRendered();
         } catch (e) {
           console.error('[student] Render failed:', e);
         }

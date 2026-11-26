@@ -58,8 +58,11 @@ services:
       - AIRPORT_ICAO=${AIRPORT_ICAO:-UKLL}
       - RUNWAY_IDENT=${RUNWAY_IDENT:-13}
       - INSTRUCTOR_TOKEN=${INSTRUCTOR_TOKEN:-}
+      - JOURNAL_MAX_RATE_HZ=${JOURNAL_MAX_RATE_HZ:-50}
     volumes:
       - ./clients/instructor-panel:/app/clients/instructor-panel:ro
+      # Flight journal sessions (CSV) are written here and stay on the host after restarts.
+      - ./data/journal:/app/data/journal
     depends_on:
       - telemetry-service
       - analytics-service

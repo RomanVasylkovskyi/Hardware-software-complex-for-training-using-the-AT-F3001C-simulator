@@ -8,16 +8,18 @@ import asyncio
 import json
 import logging
 import time
-from typing import Any, Dict, Set
+from typing import Any, Dict, Optional, Set
 
 from fastapi import WebSocket, WebSocketDisconnect
 
 try:
     from .aggregator import StreamAggregator
     from .config import Settings
+    from .latency_monitor import LatencyMonitor
 except ImportError:
     from aggregator import StreamAggregator
     from config import Settings
+    from latency_monitor import LatencyMonitor
 
 logger = logging.getLogger("gateway.ws_manager")
 
@@ -25,9 +27,15 @@ logger = logging.getLogger("gateway.ws_manager")
 class WebSocketManager:
     SEND_TIMEOUT_SEC = 0.5
 
-    def __init__(self, settings: Settings, aggregator: StreamAggregator):
+    def __init__(
+        self,
+        settings: Settings,
+        aggregator: StreamAggregator,
+        latency_monitor: Optional[LatencyMonitor] = None,
+    ):
         self.settings = settings
         self.aggregator = aggregator
+        self.latency_monitor = latency_monitor
         self.active_connections: Set[WebSocket] = set()
         self.running = False
         self._broadcast_task: asyncio.Task | None = None
@@ -110,6 +118,13 @@ class WebSocketManager:
                         }
                     )
                 )
+            elif msg_type == "latency_report":
+                if self.latency_monitor is None:
+                    return
+                try:
+                    self.latency_monitor.add_report(data)
+                except ValueError as report_err:
+                    logger.warning("Rejected latency report: %s", report_err)
             elif msg_type == "command":
                 logger.info("Received command from client: %s", data)
                 # Future expansion: simulator controls, freezes, repositioning

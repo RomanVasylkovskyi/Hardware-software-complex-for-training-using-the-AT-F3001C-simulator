@@ -8,11 +8,11 @@ class InstructorPanelApp {
     this.ws = null;
     this.isConnected = false;
     this.reconnectTimer = null;
-    this.pingTimer = null;
 
-    // Latency & packet rate tracking
-    this.lastPingSent = 0;
+    // Latency & packet rate tracking. The probe measures UDP receive -> frame on screen
+    // and reports it to the gateway (see js/latency_probe.js).
     this.latencyMs = 0;
+    this.probe = new LatencyProbe({ getView: () => this.activeView });
     this.packetCount = 0;
     this.currentHz = 0;
     this.lastHzTime = performance.now();
@@ -183,7 +183,7 @@ class InstructorPanelApp {
   }
 
   setView(viewName) {
-    const validViews = ['all', 'pfd', 'nd', 'standby', 'engine', 'settings'];
+    const validViews = ['all', 'pfd', 'nd', 'standby', 'engine', 'settings', 'journal'];
     if (!validViews.includes(viewName)) viewName = 'all';
 
     this.activeView = viewName;
@@ -200,6 +200,12 @@ class InstructorPanelApp {
     // Notify settings manager if active
     if (viewName === 'settings' && this.settingsManager) {
       this.settingsManager.onViewActivated();
+    }
+
+    // Journal page polls the gateway only while it is open
+    if (window.flightJournal) {
+      if (viewName === 'journal') window.flightJournal.onViewActivated();
+      else window.flightJournal.onViewDeactivated();
     }
 
 
@@ -302,22 +308,12 @@ class InstructorPanelApp {
   }
 
   startPingLoop() {
-    // One timer per connection: without clearing, every reconnect added another
-    // interval and the panel ended up sending several pings per second.
-    this.stopPingLoop();
-    this.pingTimer = setInterval(() => {
-      if (this.isConnected && this.ws && this.ws.readyState === WebSocket.OPEN) {
-        this.lastPingSent = performance.now();
-        this.ws.send(JSON.stringify({ type: 'ping', t: this.lastPingSent }));
-      }
-    }, 1000);
+    // One ping/report timer pair per connection (attach() clears the previous one).
+    this.probe.attach(this.ws);
   }
 
   stopPingLoop() {
-    if (this.pingTimer) {
-      clearInterval(this.pingTimer);
-      this.pingTimer = null;
-    }
+    this.probe.detach();
   }
 
   handleMessage(dataStr) {
@@ -331,14 +327,12 @@ class InstructorPanelApp {
 
     // Check for pong
     if (payload.type === 'pong') {
-      const rtt = performance.now() - (payload.client_t || this.lastPingSent);
-      this.latencyMs = Math.round(rtt / 2);
-      if (this.latencyVal) {
-        this.latencyVal.textContent = `${this.latencyMs} ms`;
-        this.latencyVal.style.color = this.latencyMs < 50 ? '#22c55e' : (this.latencyMs < 100 ? '#eab308' : '#ef4444');
-      }
+      this.probe.onPong(payload);
+      this.updateLatencyUI();
       return;
     }
+
+    this.probe.onPayload(payload);
 
     // Packet rate counting
     this.packetCount++;
@@ -400,6 +394,28 @@ class InstructorPanelApp {
     } else if (active === 'engine') {
       this.engine.update(payload.telemetry, isTelemetryOnline);
     }
+  }
+
+  /**
+   * Header latency: end-to-end (UDP packet received by the server -> frame on this screen),
+   * mean of the last frames; falls back to half the WebSocket round trip until frames arrive.
+   */
+  updateLatencyUI() {
+    if (!this.latencyVal) return;
+    const e2e = this.probe.recentMeanE2e();
+    const rtt = this.probe.rttMs;
+    if (e2e !== null) {
+      this.latencyMs = Math.round(e2e);
+      this.latencyVal.textContent = `${this.latencyMs} ms`;
+      this.latencyVal.title = `Затримка UDP-пакет → кадр на екрані (середнє за останні кадри). RTT: ${rtt === null ? '--' : rtt.toFixed(1)} ms`;
+    } else if (rtt !== null) {
+      this.latencyMs = Math.round(rtt / 2);
+      this.latencyVal.textContent = `${this.latencyMs} ms`;
+      this.latencyVal.title = 'Затримка до сервера (RTT/2); телеметрії ще немає';
+    } else {
+      return;
+    }
+    this.latencyVal.style.color = this.latencyMs < 50 ? '#22c55e' : (this.latencyMs < 100 ? '#eab308' : '#ef4444');
   }
 
   updateServicePills() {

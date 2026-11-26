@@ -41,6 +41,11 @@ class Settings(BaseSettings):
     AIRPORT_ICAO: str = "UKLL"
     RUNWAY_IDENT: str = "13"
 
+    # Flight journal (CSV sessions). Empty dir = /app/data/journal in Docker, <repo>/data/journal locally.
+    JOURNAL_DIR: str = ""
+    JOURNAL_MAX_RATE_HZ: float = 50.0  # telemetry rows per second at most; 0 = every fresh frame
+    AIRCRAFT_LABEL: str = "Default C172SP G1000 (X-Plane 11)"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -72,6 +77,15 @@ class Settings(BaseSettings):
             return sibling_client
 
         return repo_client
+
+    def resolve_journal_dir(self) -> Path:
+        """Directory that holds flight journal sessions (created on first recording)."""
+        if self.JOURNAL_DIR:
+            return Path(self.JOURNAL_DIR)
+        if Path("/app").exists():
+            return Path("/app/data/journal")
+        repo_root = Path(__file__).resolve().parent.parent.parent.parent
+        return repo_root / "data" / "journal"
 
 
 settings = Settings()

@@ -16,13 +16,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from pydantic import BaseModel, Field
+
 try:
     from .aggregator import StreamAggregator
     from .config import settings
+    from .flight_journal import FlightJournal, JournalError
+    from .latency_monitor import LatencyMonitor
     from .ws_manager import WebSocketManager
 except ImportError:
     from aggregator import StreamAggregator
     from config import settings
+    from flight_journal import FlightJournal, JournalError
+    from latency_monitor import LatencyMonitor
     from ws_manager import WebSocketManager
 
 # Configure logging
@@ -34,7 +40,25 @@ logger = logging.getLogger("gateway.main")
 
 # Instantiate core components
 aggregator = StreamAggregator(settings)
-ws_manager = WebSocketManager(settings, aggregator)
+latency_monitor = LatencyMonitor()
+ws_manager = WebSocketManager(settings, aggregator, latency_monitor)
+journal = FlightJournal(
+    root=settings.resolve_journal_dir(),
+    max_rate_hz=settings.JOURNAL_MAX_RATE_HZ,
+    aircraft=settings.AIRCRAFT_LABEL,
+    airport_icao=settings.AIRPORT_ICAO,
+    runway_ident=settings.RUNWAY_IDENT,
+)
+
+
+def _record_ingest(telemetry: Dict[str, Any], source_time: Optional[float], gateway_rx: float) -> None:
+    if source_time is not None:
+        latency_monitor.record_ingest(source_time, gateway_rx)
+
+
+aggregator.telemetry_listeners.extend([_record_ingest, journal.on_telemetry])
+aggregator.analytics_listeners.append(journal.on_analytics)
+latency_monitor.sample_listeners.append(journal.on_latency_samples)
 
 
 def require_instructor(x_instructor_token: Optional[str] = Header(default=None)) -> None:
@@ -63,6 +87,10 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down Gateway Service...")
     await ws_manager.stop()
     await aggregator.stop()
+    try:
+        journal.close()
+    except OSError:
+        logger.exception("Failed to close the flight journal cleanly")
 
 
 app = FastAPI(
@@ -215,6 +243,84 @@ async def upload_flight_file(
         raise
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Upload proxy error: {e}")
+
+
+# ================= FLIGHT JOURNAL (CSV) & END-TO-END LATENCY =================
+
+class JournalStartRequest(BaseModel):
+    student: str = Field("", max_length=120, description="Student name or call sign")
+    scenario: str = Field("", max_length=120, description="Exercise, e.g. 'Коло UKLL RWY 13'")
+    notes: str = Field("", max_length=1000, description="Free-form instructor notes")
+
+
+@app.get("/api/journal/status", summary="Flight Journal Recording Status")
+async def journal_status() -> Dict[str, Any]:
+    return journal.status()
+
+
+@app.post("/api/journal/start", summary="Start Recording a Flight Journal", dependencies=[Depends(require_instructor)])
+async def journal_start(request: Optional[JournalStartRequest] = None) -> Dict[str, Any]:
+    req = request or JournalStartRequest()
+    try:
+        return journal.start(student=req.student, scenario=req.scenario, notes=req.notes)
+    except JournalError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except OSError as e:
+        logger.exception("Cannot create flight journal session")
+        raise HTTPException(status_code=500, detail=f"Cannot create journal files: {e}")
+
+
+@app.post("/api/journal/stop", summary="Stop Recording the Flight Journal", dependencies=[Depends(require_instructor)])
+async def journal_stop() -> Dict[str, Any]:
+    try:
+        return journal.stop()
+    except JournalError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except OSError as e:
+        logger.exception("Cannot finalize flight journal session")
+        raise HTTPException(status_code=500, detail=f"Cannot finalize journal files: {e}")
+
+
+@app.get("/api/journal/sessions", summary="List Recorded Flight Journal Sessions")
+async def journal_sessions() -> Dict[str, Any]:
+    try:
+        return {"sessions": journal.list_sessions()}
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"Cannot read journal directory: {e}")
+
+
+@app.get("/api/journal/sessions/{session_id}/files/{file_name}", summary="Download One Journal File")
+async def journal_file(session_id: str, file_name: str) -> FileResponse:
+    try:
+        path = journal.session_file(session_id, file_name)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    media_type = "application/json" if file_name.endswith(".json") else "text/csv"
+    return FileResponse(path, media_type=media_type, filename=f"{session_id}_{file_name}")
+
+
+@app.get("/api/journal/sessions/{session_id}/archive", summary="Download a Journal Session as ZIP")
+async def journal_archive(session_id: str) -> Response:
+    try:
+        content = journal.session_archive(session_id)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    return Response(
+        content=content,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="flight_{session_id}.zip"'},
+    )
+
+
+@app.get("/api/latency", summary="End-to-End Latency Statistics per Connected Screen")
+async def latency_summary() -> Dict[str, Any]:
+    return latency_monitor.summary()
+
+
+@app.post("/api/latency/reset", summary="Reset Latency Statistics", dependencies=[Depends(require_instructor)])
+async def latency_reset() -> Dict[str, Any]:
+    latency_monitor.reset()
+    return latency_monitor.summary()
 
 
 # ================= GARMIN TERRAIN & TOPOGRAPHY ELEVATION TILES =================

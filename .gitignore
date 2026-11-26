@@ -89,3 +89,5 @@ ehthumbs.db
 .pytest_cache/
 **/terrarium_cache/
 data/uploads/
+# Flight journal sessions recorded on the stand (personal training data)
+data/journal/

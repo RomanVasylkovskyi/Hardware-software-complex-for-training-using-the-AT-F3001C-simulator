@@ -10,7 +10,7 @@ import json
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import websockets
 
@@ -115,6 +115,30 @@ def analytics_frame(normalized: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in normalized.items() if not isinstance(v, (dict, list))}
 
 
+def packet_source_time(telemetry: Dict[str, Any]) -> Optional[float]:
+    """
+    Unix time at which telemetry-service received the UDP datagram behind this snapshot
+    (status.last_packet_time). Equal values mean a heartbeat resend of the same frame.
+    """
+    status = telemetry.get("status")
+    if not isinstance(status, dict):
+        return None
+    raw = status.get("last_packet_time")
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
+
+
+TelemetryListener = Callable[[Dict[str, Any], Optional[float], float], None]
+AnalyticsListener = Callable[[Dict[str, Any], float], None]
+
+
 class StreamAggregator:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -158,6 +182,21 @@ class StreamAggregator:
         }
 
         self._tasks: list[asyncio.Task] = []
+
+        # UDP receive time (telemetry-service clock) of the frame in latest_data["telemetry"].
+        self.latest_source_time: Optional[float] = None
+
+        # Consumers of every incoming frame (flight journal, latency monitor). A failing
+        # listener is logged and skipped; it never interrupts the stream.
+        self.telemetry_listeners: List[TelemetryListener] = []
+        self.analytics_listeners: List[AnalyticsListener] = []
+
+    def _notify(self, listeners: List[Callable[..., None]], *args: Any) -> None:
+        for listener in list(listeners):
+            try:
+                listener(*args)
+            except Exception:
+                logger.exception("Stream listener %r failed", listener)
 
     async def start(self) -> None:
         """Start upstream listeners and watchdog timer."""
@@ -235,10 +274,13 @@ class StreamAggregator:
                         if normalized is None:
                             logger.warning("Ignoring non-object telemetry message")
                             continue
+                        source_time = packet_source_time(normalized)
                         self.latest_data["telemetry"] = normalized
+                        self.latest_source_time = source_time
                         self.update_event.set()
                         if self._analytics_connected:
                             self._enqueue_for_analytics(analytics_frame(normalized))
+                        self._notify(self.telemetry_listeners, normalized, source_time, now)
 
             except (
                 ConnectionRefusedError,
@@ -308,6 +350,8 @@ class StreamAggregator:
                 continue
             self.latest_data["analytics"] = data
             self.update_event.set()
+            if isinstance(data, dict):
+                self._notify(self.analytics_listeners, data, time.time())
 
     async def _listen_analytics(self, ws_url: str) -> None:
         """Connect to analytics-service, pipe telemetry frames in and receive evaluations."""
@@ -405,14 +449,17 @@ class StreamAggregator:
         NEVER stub or fake missing data!
         """
         now = time.time()
+        telemetry_online = self.service_status["telemetry"] == "ONLINE"
         return {
             "type": "telemetry_snapshot",
             "timestamp": now,
             "server_time_iso": datetime.now(timezone.utc).isoformat(),
+            # UDP receive time of the carried frame; clients use it for end-to-end latency.
+            "source_time": self.latest_source_time if telemetry_online else None,
             "service_status": dict(self.service_status),
             "telemetry": (
                 self.latest_data["telemetry"]
-                if self.service_status["telemetry"] == "ONLINE"
+                if telemetry_online
                 else None
             ),
             "analytics": (
