@@ -48,12 +48,16 @@ class FlightWarningsGenerator:
         vfe_full_kt: float = C172S_VFE_FLAPS_FULL_KT,
         first_stage_flap_deg: float = 10.0,
         flap_max_deg: float = C172S_FLAP_MAX_DEG,
+        go_around_min_agl_ft: float = 0.0,
     ) -> None:
         self.default_target_ias_kt = default_target_ias_kt
         self.vfe_first_stage_kt = vfe_first_stage_kt
         self.vfe_full_kt = vfe_full_kt
         self.first_stage_flap_deg = first_stage_flap_deg
         self.flap_max_deg = flap_max_deg
+        # Below this height no go-around call is made (0 = down to touchdown). Configurable because
+        # the flare (speed decaying below target - 5 kt) is evaluated as unstabilized by the monitor.
+        self.go_around_min_agl_ft = go_around_min_agl_ft
 
     def flap_limit_kt(self, flap_ratio: float) -> Optional[float]:
         """VFE for the current flap deflection (None with flaps up). Deflection = ratio x full travel."""
@@ -290,9 +294,11 @@ class FlightWarningsGenerator:
                 "error": "STABILITY_UNKNOWN: " + ", ".join(stability.get("missing_telemetry") or []),
             }
         else:
+            below_floor = alt_agl is not None and alt_agl < self.go_around_min_agl_ft
             go_around = bool(
                 is_airborne
                 and on_approach
+                and not below_floor
                 and stability.get("is_below_gate") is True
                 and stability.get("is_stabilized") is False
             )
@@ -302,6 +308,8 @@ class FlightWarningsGenerator:
                 "severity": "WARNING" if go_around else "NORMAL",
                 "gate_applied": stability.get("gate_applied"),
                 "failed_rules": list(stability.get("failed_rules") or []),
+                "min_agl_ft": self.go_around_min_agl_ft,
+                "status": "BELOW_DECISION_FLOOR" if below_floor else None,
             }
             if go_around:
                 active_warnings.append(GO_AROUND_WARNING)

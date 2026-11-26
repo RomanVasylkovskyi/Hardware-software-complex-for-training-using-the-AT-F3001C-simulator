@@ -146,6 +146,18 @@ class Autopilot(BaseModel):
     last_update: Optional[datetime] = Field(None, description="UTC timestamp of last update")
 
 
+class NavRadio(BaseModel):
+    """
+    NAV1 course/glideslope deflection in dots (X-Plane convention: horizontal positive = fly right,
+    vertical positive = fly up). Read only when the X-Plane Data Output row and value index are
+    configured (TELEM_NAV1_LOC_FIELD / TELEM_NAV1_GS_FIELD); otherwise null.
+    """
+    nav1_loc_dots: Optional[float] = Field(None, description="NAV1 horizontal (localizer/CDI) deflection, dots")
+    nav1_gs_dots: Optional[float] = Field(None, description="NAV1 vertical (glideslope) deflection, dots")
+    quality: ChannelQuality = Field(ChannelQuality.NO_SIGNAL, description="Subsystem data quality")
+    last_update: Optional[datetime] = Field(None, description="UTC timestamp of last update")
+
+
 class SimulatorStatus(BaseModel):
     """Network connection, packet statistics, and simulator health metadata."""
     connection: ConnectionStatus = Field(ConnectionStatus.OFFLINE, description="Simulator connection state")
@@ -174,6 +186,7 @@ class TelemetrySnapshot(BaseModel):
     engine: Engine = Field(default_factory=Engine, description="Powerplant indicators")
     flight_times: FlightTimes = Field(default_factory=FlightTimes, description="Clocks and frame rates")
     autopilot: Autopilot = Field(default_factory=Autopilot, description="Autopilot and Flight Director status")
+    nav: NavRadio = Field(default_factory=NavRadio, description="NAV1 deflections (when configured)")
     raw_channels: Dict[int, List[Optional[float]]] = Field(
         default_factory=dict,
         description="Preserved raw unpacked channel values (with -999.0 resolved to null)"

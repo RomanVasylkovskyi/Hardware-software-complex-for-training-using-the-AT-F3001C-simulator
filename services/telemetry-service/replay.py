@@ -18,13 +18,17 @@ from pathlib import Path
 import socket
 import struct
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("telemetry-service.replay")
 
 # X-Plane 11 binary constants
 XPLANE_HEADER = b"DATA\x00"
 XPLANE_NULL = -999.0
+
+# Recording column -> (X-Plane Data Output row, value index) for values whose row is configured
+# rather than fixed (NAV1 deflections, see config.nav1_*_field). Set by the server at startup.
+CONFIGURED_FIELDS: Dict[str, Tuple[int, int]] = {}
 
 
 def locate_flight_data_file(preferred_path: Optional[str] = None) -> Path:
@@ -103,11 +107,11 @@ def pack_real_row_to_xplane_udp(row: Dict[str, Optional[float]]) -> bytes:
             return XPLANE_NULL
         return float(val)
 
-    def record(channel: int, values: List[Optional[float]]) -> bytes:
-        padded = (list(values) + [None] * 8)[:8]
-        if all(v is None for v in padded):
-            return b""
-        return struct.pack("<i8f", channel, *(sanitize(v) for v in padded))
+    rows: Dict[int, List[Optional[float]]] = {}
+
+    def record(channel: int, values: List[Optional[float]]) -> int:
+        rows[channel] = (list(values) + [None] * 8)[:8]
+        return channel
 
     egt_f = _first_present(row, "egt_f")
     if egt_f is None:
@@ -163,7 +167,17 @@ def pack_real_row_to_xplane_udp(row: Dict[str, Optional[float]]) -> bytes:
         record(118, [row.get("target_heading_deg"), None, row.get("target_vvi_fpm"), row.get("target_altitude_ft")]),
     ]
 
-    return XPLANE_HEADER + b"".join(records)
+    # Configured values are merged into their row (which may also be one of the fixed rows above).
+    for column, (row_no, index) in CONFIGURED_FIELDS.items():
+        if row.get(column) is not None:
+            rows.setdefault(row_no, [None] * 8)[index] = row.get(column)
+
+    packed = [
+        struct.pack("<i8f", channel, *(sanitize(v) for v in values))
+        for channel, values in rows.items()
+        if not all(v is None for v in values)
+    ]
+    return XPLANE_HEADER + b"".join(packed)
 
 
 class FlightDataReplayer:

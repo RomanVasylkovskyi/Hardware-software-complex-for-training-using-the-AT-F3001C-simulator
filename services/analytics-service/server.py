@@ -32,6 +32,8 @@ from landing_score import LandingScoreEvaluator
 from stabilized_approach import StabilizedApproachMonitor
 
 from ai_warnings import FlightWarningsGenerator
+from copilot import TrainingCopilot
+from runways import AIRPORT_RUNWAY_DB
 
 logger = logging.getLogger("analytics_service")
 logging.basicConfig(level=logging.INFO)
@@ -51,15 +53,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Airport runway database for automatic GPS centerline alignment
-AIRPORT_RUNWAY_DB: Dict[str, Dict[str, Any]] = {
-    "UKLL:13": {
-        "threshold_lat": 49.820397,
-        "threshold_lon": 23.942372,
-        "heading_deg": 135.84,
-        "airport_name": "Lviv Danylo Halytskyi International Airport",
-    }
-}
 
 airport_icao = os.getenv("AIRPORT_ICAO", "UKLL").upper()
 runway_ident = os.getenv("RUNWAY_IDENT", "13")
@@ -67,10 +60,16 @@ rwy_key = f"{airport_icao}:{runway_ident}"
 rwy_info = AIRPORT_RUNWAY_DB.get(rwy_key, {})
 
 # Initialize engines
+APPROACH_TYPE = os.getenv("APPROACH_TYPE", "VISUAL").strip().upper()
+if APPROACH_TYPE not in ("VISUAL", "ILS"):
+    raise RuntimeError(f"APPROACH_TYPE must be VISUAL or ILS, got {APPROACH_TYPE!r}")
+
 approach_monitor = StabilizedApproachMonitor(
     default_target_ias_kt=float(os.getenv("TARGET_IAS_KT", 65.0)),
     max_sink_rate_fpm=1000.0,
     max_roll_deg=7.0,
+    approach_type=APPROACH_TYPE,
+    max_ils_deviation_dots=float(os.getenv("ILS_MAX_DEVIATION_DOTS", 1.0)),
 )
 landing_evaluator = LandingScoreEvaluator(
     runway_threshold_lat=rwy_info.get("threshold_lat"),
@@ -79,6 +78,7 @@ landing_evaluator = LandingScoreEvaluator(
 )
 warnings_generator = FlightWarningsGenerator(
     default_target_ias_kt=float(os.getenv("TARGET_IAS_KT", 65.0)),
+    go_around_min_agl_ft=float(os.getenv("GO_AROUND_MIN_AGL_FT", 0.0)),
 )
 # Stabilization gate: 1000 ft (IMC) by default, 500 ft when APPROACH_IS_VMC=true (VFR circuits).
 APPROACH_IS_VMC = os.getenv("APPROACH_IS_VMC", "false").strip().lower() in ("1", "true", "yes")
@@ -103,8 +103,9 @@ def evaluate_with_phase(
     state: PhaseState,
     target_ias_kt: Optional[float] = None,
     is_vmc: Optional[bool] = None,
+    copilot: Optional[TrainingCopilot] = None,
 ) -> Dict[str, Any]:
-    """Evaluate one frame given the tracker state for that frame."""
+    """Evaluate one frame given the tracker state for that frame (and the stream's copilot, if any)."""
     vmc = APPROACH_IS_VMC if is_vmc is None else is_vmc
     phase_info = {
         "phase": state.phase.value,
@@ -139,13 +140,23 @@ def evaluate_with_phase(
     else:
         landing = {"status": "NO_TOUCHDOWN_YET"}
 
-    return {
+    result = {
         "timestamp": state.time_sec if state.time_sec is not None else time.time(),
         "flight_phase": phase_info,
         "stabilized_approach": stability,
         "warnings": warnings,
         "landing_score": landing,
     }
+    if copilot is not None:
+        gate_preview = None
+        if state.on_approach and stability.get("is_below_gate") is False:
+            # Which criteria would fail if the aircraft reached the gate in its current state.
+            gate_alt = 500.0 if vmc else 1000.0
+            gate_preview = approach_monitor.evaluate_frame(
+                {**telemetry, "altitude_agl_ft": gate_alt}, target_ias_kt=target_ias_kt, is_vmc=vmc
+            )
+        result["copilot"] = copilot.evaluate(telemetry, phase_info, stability, warnings, landing, gate_preview)
+    return result
 
 
 class TelemetryFrame(BaseModel):
@@ -190,6 +201,9 @@ async def get_status() -> Dict[str, Any]:
             "target_ias_kt": approach_monitor.default_target_ias_kt,
             "max_sink_rate_below_1000ft_fpm": approach_monitor.max_sink_rate_fpm,
             "max_roll_on_final_deg": approach_monitor.max_roll_deg,
+            "approach_type": approach_monitor.approach_type,
+            "max_ils_deviation_dots": approach_monitor.max_ils_deviation_dots,
+            "go_around_min_agl_ft": warnings_generator.go_around_min_agl_ft,
         },
         "timestamp": time.time(),
     }
@@ -299,8 +313,11 @@ async def evaluate_session(request: SessionEvaluationRequest) -> Dict[str, Any]:
 
     # 4. Warnings across the session, gated by flight phase
     tracker = FlightPhaseTracker()
+    copilot = TrainingCopilot()
     warning_timeline: List[Dict[str, Any]] = []
     warning_counts: Dict[str, int] = {}
+    hint_onsets: Dict[str, int] = {}
+    hint_timeline: List[Dict[str, Any]] = []
     for frame in frames:
         state = tracker.update(frame)
         stability = (
@@ -320,6 +337,18 @@ async def evaluate_session(request: SessionEvaluationRequest) -> Dict[str, Any]:
                 warning_counts[w] = warning_counts.get(w, 0) + 1
             warning_timeline.append({"time_sec": frame.get("time_sec"), "warnings": res["active_warnings"]})
 
+        phase_info = {"phase": state.phase.value, "is_airborne": state.is_airborne, "on_approach": state.on_approach}
+        gate_preview = None
+        if stability is not None and stability.get("is_below_gate") is False:
+            gate_preview = approach_monitor.evaluate_frame(
+                {**frame, "altitude_agl_ft": 500.0 if vmc else 1000.0}, target_ias_kt=request.target_ias_kt, is_vmc=vmc
+            )
+        hints = copilot.evaluate(frame, phase_info, stability or {}, res, {}, gate_preview)
+        for hint_id in hints["new_hint_ids"]:
+            hint_onsets[hint_id] = hint_onsets.get(hint_id, 0) + 1
+            text = next(h["text"] for h in hints["hints"] if h["id"] == hint_id)
+            hint_timeline.append({"time_sec": frame.get("time_sec"), "id": hint_id, "text": text})
+
     return {
         "status": "SESSION_EVALUATED",
         "total_data_points": len(frames),
@@ -335,6 +364,10 @@ async def evaluate_session(request: SessionEvaluationRequest) -> Dict[str, Any]:
             "counts_by_type": warning_counts,
             "timeline_sample": warning_timeline[:50],
         },
+        "copilot_summary": {
+            "hint_onsets_by_id": hint_onsets,
+            "timeline_sample": hint_timeline[:50],
+        },
     }
 
 
@@ -347,6 +380,7 @@ async def websocket_analytics_endpoint(websocket: WebSocket) -> None:
     """
     await websocket.accept()
     tracker = FlightPhaseTracker()  # flight state is per stream, never shared between clients
+    copilot = TrainingCopilot()
     logger.info("WebSocket client connected to /ws/analytics")
 
     try:
@@ -372,6 +406,7 @@ async def websocket_analytics_endpoint(websocket: WebSocket) -> None:
                 state,
                 target_ias_kt=frame.get("target_ias_kt"),
                 is_vmc=None if is_vmc is None else bool(is_vmc),
+                copilot=copilot,
             )
             await websocket.send_text(json.dumps(response))
     except WebSocketDisconnect:

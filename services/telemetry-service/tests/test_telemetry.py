@@ -304,3 +304,60 @@ def test_websocket_stream():
                 assert "timestamp" in response
             else:
                 assert "status" in response
+
+
+def test_row_field_spec_parsing():
+    from parser import parse_row_field
+    assert parse_row_field("") is None
+    assert parse_row_field("99:1") == (99, 1)
+    for bad in ("99", "a:b", "99:8", "-1:0"):
+        with pytest.raises(ValueError):
+            parse_row_field(bad)
+
+
+def test_nav1_deflections_only_when_configured():
+    """NAV1 dots are read from the configured row/index; unconfigured they stay null."""
+    import replay as replay_module
+    row = {"indicated_airspeed_kt": 70.0, "target_course_deg": 133.0, "nav1_loc_dots": -0.8, "nav1_gs_dots": 1.2}
+    original = dict(replay_module.CONFIGURED_FIELDS)
+    try:
+        replay_module.CONFIGURED_FIELDS.clear()
+        unconfigured = TelemetryParser()
+        snap, err = unconfigured.process_packet(pack_real_row_to_xplane_udp(row))
+        assert err is None and snap.nav.nav1_loc_dots is None and snap.nav.nav1_gs_dots is None
+
+        replay_module.CONFIGURED_FIELDS.update({"nav1_loc_dots": (102, 4), "nav1_gs_dots": (102, 5)})
+        parser = TelemetryParser()
+        parser.nav1_loc_field, parser.nav1_gs_field = (102, 4), (102, 5)
+        snap, err = parser.process_packet(pack_real_row_to_xplane_udp(row))
+        assert err is None
+        assert snap.nav.nav1_loc_dots == -0.8 and snap.nav.nav1_gs_dots == 1.2
+        assert snap.autopilot.target_course_deg == 133.0  # merged into the same row, not overwritten
+    finally:
+        replay_module.CONFIGURED_FIELDS.clear()
+        replay_module.CONFIGURED_FIELDS.update(original)
+
+
+def test_journal_sessions_are_listed_and_replayable(tmp_path, monkeypatch):
+    import server
+    session = tmp_path / "journal" / "20261127T101500Z"
+    session.mkdir(parents=True)
+    src = Path(__file__).resolve().parent.parent.parent.parent / "data" / "telemetry_essential.csv"
+    (session / "telemetry.csv").write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    (session / "session.json").write_text('{"student": "К-1", "scenario": "Коло"}', encoding="utf-8")
+    monkeypatch.setattr(server, "recording_search_dirs", lambda: [(tmp_path, "server", "Тест")])
+
+    with TestClient(app) as client:
+        files = client.get("/replay/files").json()["files"]
+        journal = [f for f in files if f["source"] == "journal"]
+        assert journal and journal[0]["filename"] == "journal/20261127T101500Z/telemetry.csv"
+        assert "К-1 · Коло" in journal[0]["description"]
+
+        res = client.post("/replay/start", json={"file_path": journal[0]["filename"], "speed": 4.0, "loop": False})
+        assert res.status_code == 200, res.text
+        assert res.json()["total_records"] > 1000
+        client.post("/replay/stop")
+
+        # Anything but the exact journal pattern falls back to "file name only": no path escapes.
+        assert client.post("/replay/start", json={"file_path": "journal/../../etc/telemetry.csv"}).status_code == 404
+        assert client.post("/replay/start", json={"file_path": "journal/20000101T000000Z/telemetry.csv"}).status_code == 404

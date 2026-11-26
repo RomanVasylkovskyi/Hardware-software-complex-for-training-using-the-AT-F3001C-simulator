@@ -30,6 +30,7 @@ try:
         Dynamics,
         Engine,
         FlightTimes,
+        NavRadio,
         Position,
         SimulatorStatus,
         Speeds,
@@ -45,6 +46,7 @@ except ImportError:
         Dynamics,
         Engine,
         FlightTimes,
+        NavRadio,
         Position,
         SimulatorStatus,
         Speeds,
@@ -57,6 +59,28 @@ XPLANE_DATA_HEADER = b"DATA\x00"
 RECORD_BYTE_SIZE = 36  # 4 bytes int32 + 8 * 4 bytes float32
 XPLANE_NULL_VALUE = -999.0
 NULL_FLOAT_TOLERANCE = 1e-2
+
+
+# Deflections beyond this are not instrument readings (full scale is 2.5 dots).
+MAX_NAV_DEFLECTION_DOTS = 5.0
+
+
+def parse_row_field(spec: Optional[str]) -> Optional[Tuple[int, int]]:
+    """
+    Parse a "row:index" spec (X-Plane Data Output row number, value index 0..7) or return None
+    for an empty spec. Raises ValueError for a malformed one, so a typo in the configuration is
+    reported at startup instead of silently reading the wrong value.
+    """
+    if spec is None or not str(spec).strip():
+        return None
+    try:
+        row_text, index_text = str(spec).split(":")
+        row, index = int(row_text), int(index_text)
+    except ValueError as e:
+        raise ValueError(f"Expected 'row:index', got {spec!r}") from e
+    if row < 0 or not 0 <= index <= 7:
+        raise ValueError(f"Row must be >= 0 and index 0..7, got {spec!r}")
+    return row, index
 
 
 def is_xplane_null(value: float) -> bool:
@@ -149,6 +173,11 @@ class TelemetryParser:
         self.replay_mode = False
         self.replay_progress_pct: Optional[float] = None
         self.airport_icao: str = "UKLL"
+
+        # NAV1 deflection source: (row, value index) in the X-Plane Data Output, or None.
+        # The row numbering is taken from the simulator's Data Output screen, not assumed here.
+        self.nav1_loc_field: Optional[Tuple[int, int]] = None
+        self.nav1_gs_field: Optional[Tuple[int, int]] = None
 
     def reset(self) -> None:
         """Reset parser state."""
@@ -604,6 +633,8 @@ class TelemetryParser:
             last_update=now_dt if ap_quality == ChannelQuality.GOOD else None,
         )
 
+        nav = self._build_nav(now, now_dt)
+
         # Return snapshot
         return TelemetrySnapshot(
             timestamp=now_dt,
@@ -616,5 +647,30 @@ class TelemetryParser:
             engine=engine,
             flight_times=flight_times,
             autopilot=autopilot,
+            nav=nav,
             raw_channels=dict(self._raw_channels),
         )
+
+    def _build_nav(self, now: float, now_dt: datetime) -> NavRadio:
+        fields = {"nav1_loc_dots": self.nav1_loc_field, "nav1_gs_dots": self.nav1_gs_field}
+        values: Dict[str, Optional[float]] = {}
+        qualities = []
+        for name, spec in fields.items():
+            values[name] = None
+            if spec is None:
+                continue
+            row, index = spec
+            qualities.append(self._determine_channel_quality(row, now))
+            raw = self._raw_channels.get(row, [])
+            value = raw[index] if len(raw) > index else None
+            if value is not None and abs(value) <= MAX_NAV_DEFLECTION_DOTS:
+                values[name] = round(value, 3)
+        if any(q == ChannelQuality.GOOD for q in qualities):
+            quality = ChannelQuality.GOOD
+        elif any(q == ChannelQuality.STALE for q in qualities):
+            quality = ChannelQuality.STALE
+        else:
+            quality = ChannelQuality.NO_SIGNAL
+        if quality != ChannelQuality.GOOD:
+            values = {k: None for k in values}
+        return NavRadio(**values, quality=quality, last_update=now_dt if quality == ChannelQuality.GOOD else None)

@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect, status
@@ -29,7 +30,8 @@ try:
         SimulatorStatus,
         TelemetrySnapshot,
     )
-    from .parser import TelemetryParser
+    from .parser import TelemetryParser, parse_row_field
+    from . import replay as replay_module
     from .replay import FlightDataReplayer
 except ImportError:
     from config import settings
@@ -40,7 +42,8 @@ except ImportError:
         SimulatorStatus,
         TelemetrySnapshot,
     )
-    from parser import TelemetryParser
+    from parser import TelemetryParser, parse_row_field
+    import replay as replay_module
     from replay import FlightDataReplayer
 
 # Configure logging
@@ -132,6 +135,14 @@ telemetry_parser = TelemetryParser(
     expected_interval_sec=settings.expected_packet_interval_sec,
 )
 telemetry_parser.airport_icao = settings.airport_icao
+telemetry_parser.nav1_loc_field = parse_row_field(settings.nav1_loc_field)
+telemetry_parser.nav1_gs_field = parse_row_field(settings.nav1_gs_field)
+# Replayed recordings carry the same configured NAV1 fields back into their rows.
+replay_module.CONFIGURED_FIELDS = {
+    name: spec
+    for name, spec in (("nav1_loc_dots", telemetry_parser.nav1_loc_field), ("nav1_gs_dots", telemetry_parser.nav1_gs_field))
+    if spec is not None
+}
 ws_manager = WebSocketManager()
 # Set on every successfully parsed packet so the broadcast loop pushes it immediately
 # instead of waiting for the next polling tick (keeps end-to-end latency low).
@@ -157,11 +168,27 @@ def recording_search_dirs() -> List[tuple]:
     ]
 
 
+# Flight journal sessions written by the gateway: data/journal/<session_id>/telemetry.csv
+JOURNAL_RECORDING_RE = re.compile(r"^journal/(\d{8}T\d{6}Z(?:-\d+)?)/telemetry\.csv$")
+
+
+def journal_dirs() -> List[Path]:
+    return [d / "journal" for d, source, _ in recording_search_dirs() if source == "server"]
+
+
 def resolve_recording(requested: str) -> Path:
     """
     Resolve a client-supplied recording name to a file inside the allowed recording
-    directories. Only the file name is honoured, so "../../etc/passwd" cannot escape.
+    directories. Only the file name is honoured, so "../../etc/passwd" cannot escape;
+    the one exception is the fixed journal pattern "journal/<session_id>/telemetry.csv".
     """
+    match = JOURNAL_RECORDING_RE.match(requested.replace("\\", "/"))
+    if match:
+        for directory in journal_dirs():
+            candidate = directory / match.group(1) / "telemetry.csv"
+            if candidate.is_file():
+                return candidate.resolve()
+        raise HTTPException(status_code=404, detail=f"Journal session '{match.group(1)}' not found")
     name = Path(requested).name
     if not name or Path(name).suffix.lower() not in (".csv", ".txt"):
         raise HTTPException(status_code=400, detail="Only .csv and .txt flight recordings are supported")
@@ -422,7 +449,48 @@ async def list_replay_files() -> dict:
         except Exception as e:
             logger.warning(f"Error scanning {search_dir}: {e}")
 
+    files_list.extend(list_journal_recordings())
     return {"files": files_list}
+
+
+def list_journal_recordings() -> List[dict]:
+    """Telemetry of flight journal sessions, newest first, replayable like any other recording."""
+    found: List[dict] = []
+    seen = set()
+    for directory in journal_dirs():
+        if not directory.is_dir():
+            continue
+        try:
+            sessions = sorted((d for d in directory.iterdir() if d.is_dir()), key=lambda d: d.name, reverse=True)
+        except OSError as e:
+            logger.warning("Cannot list journal directory %s: %s", directory, e)
+            continue
+        for session_dir in sessions:
+            telemetry = session_dir / "telemetry.csv"
+            name = f"journal/{session_dir.name}/telemetry.csv"
+            if not JOURNAL_RECORDING_RE.match(name) or name in seen or not telemetry.is_file():
+                continue
+            seen.add(name)
+            meta: dict = {}
+            try:
+                meta = json.loads((session_dir / "session.json").read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                pass
+            except (OSError, json.JSONDecodeError) as e:
+                logger.warning("Unreadable session.json in %s: %s", session_dir, e)
+            size_b = telemetry.stat().st_size
+            size_str = f"{size_b / (1024 * 1024):.1f} MB" if size_b >= 1024 * 1024 else f"{max(1, round(size_b / 1024))} KB"
+            label = " · ".join(x for x in (meta.get("student"), meta.get("scenario")) if x) or "без опису"
+            found.append({
+                "filename": name,
+                "path": str(telemetry),
+                "size_bytes": size_b,
+                "size_formatted": size_str,
+                "type": "csv",
+                "source": "journal",
+                "description": f"Журнал {session_dir.name}: {label} ({size_str})",
+            })
+    return found
 
 
 @app.post("/replay/start", tags=["Replay"])

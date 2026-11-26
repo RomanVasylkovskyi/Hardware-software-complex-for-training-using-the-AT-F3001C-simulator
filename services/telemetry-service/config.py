@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     # Destination ident reported with GPS guidance data
     airport_icao: str = "UKLL"
 
+    # NAV1 deflections for the ILS stabilization criterion, as "row:index" of the X-Plane Data
+    # Output (row number from the Data Output screen, value position 0..7 inside that row).
+    # Empty = not read (nav.* fields stay null).
+    nav1_loc_field: str = ""
+    nav1_gs_field: str = ""
+
     model_config = SettingsConfigDict(
         env_prefix="TELEM_",
         env_file=".env",

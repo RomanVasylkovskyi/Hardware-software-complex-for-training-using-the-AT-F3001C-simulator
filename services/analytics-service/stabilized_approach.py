@@ -5,6 +5,7 @@ Evaluates final approach stability gates (1000 ft IMC and 500 ft VMC):
 - Speed: Target IAS within [-5, +10] kt
 - Configuration: Flaps extended in landing config, Gear down
 - Bank angle: Roll <= 7 deg on final approach
+- ILS approaches (APPROACH_TYPE=ILS): within one dot of localizer and glideslope (FSF ALAR BN 7.1)
 STRICT ZERO-MOCK: If any telemetry field is None or missing, returns
 {"evaluated": false, "error": "MISSING_TELEMETRY: <field>"}.
 """
@@ -30,6 +31,8 @@ class StabilizedApproachMonitor:
         speed_margin_plus_kt: float = 10.0,
         max_roll_deg: float = 7.0,
         min_flap_ratio: float = 0.5,
+        approach_type: str = "VISUAL",
+        max_ils_deviation_dots: float = 1.0,
     ) -> None:
         self.default_target_ias_kt = default_target_ias_kt
         self.max_sink_rate_fpm = max_sink_rate_fpm
@@ -37,6 +40,8 @@ class StabilizedApproachMonitor:
         self.speed_margin_plus_kt = speed_margin_plus_kt
         self.max_roll_deg = max_roll_deg
         self.min_flap_ratio = min_flap_ratio
+        self.approach_type = approach_type.upper()
+        self.max_ils_deviation_dots = max_ils_deviation_dots
 
     def evaluate_frame(
         self,
@@ -277,6 +282,44 @@ class StabilizedApproachMonitor:
                     "error": "MISSING_TELEMETRY: roll_deg (invalid number)",
                 }
                 missing_fields.append("roll_deg")
+
+        # 7. Rule: ILS deviation (only for ILS approaches; visual circuits have no electronic path)
+        if self.approach_type != "ILS":
+            rules["ils_deviation"] = {"evaluated": True, "pass": True, "status": "NOT_APPLICABLE_VISUAL_APPROACH"}
+        else:
+            loc = telemetry.get("nav1_loc_dots")
+            gs = telemetry.get("nav1_gs_dots")
+            missing_ils = [name for name, v in (("nav1_loc_dots", loc), ("nav1_gs_dots", gs)) if v is None]
+            if missing_ils:
+                rules["ils_deviation"] = {"evaluated": False, "error": "MISSING_TELEMETRY: " + ", ".join(missing_ils)}
+                missing_fields.extend(missing_ils)
+            else:
+                try:
+                    loc_val, gs_val = float(loc), float(gs)
+                    if not is_below_gate:
+                        rules["ils_deviation"] = {
+                            "evaluated": True,
+                            "pass": True,
+                            "status": "ABOVE_GATE",
+                            "localizer_dots": loc_val,
+                            "glideslope_dots": gs_val,
+                        }
+                    else:
+                        limit = self.max_ils_deviation_dots
+                        passed = abs(loc_val) <= limit and abs(gs_val) <= limit
+                        rules["ils_deviation"] = {
+                            "evaluated": True,
+                            "pass": passed,
+                            "localizer_dots": round(loc_val, 2),
+                            "glideslope_dots": round(gs_val, 2),
+                            "max_allowed_dots": limit,
+                            "error": None if passed else f"ILS_DEVIATION: localizer {loc_val:.2f}, glideslope {gs_val:.2f} dots, max {limit:.1f}",
+                        }
+                        if not passed:
+                            failed_rules.append("ils_deviation")
+                except (ValueError, TypeError):
+                    rules["ils_deviation"] = {"evaluated": False, "error": "MISSING_TELEMETRY: nav1 deflection (invalid number)"}
+                    missing_fields.extend(["nav1_loc_dots", "nav1_gs_dots"])
 
         # Overall evaluation determination
         all_evaluated = len(missing_fields) == 0
