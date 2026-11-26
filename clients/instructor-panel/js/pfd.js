@@ -372,12 +372,14 @@ class PrimaryFlightDisplay {
     if (fdActive) {
       ctx.save();
       const cmdPitch = (fdPitch !== null && fdPitch !== undefined) ? fdPitch : pitch;
-      const cmdRoll = (fdRoll !== null && fdRoll !== undefined) ? fdRoll : 0;
+      const cmdRoll = (fdRoll !== null && fdRoll !== undefined) ? fdRoll : roll;
       
       const fdY = cy - ((cmdPitch - pitch) * pixelsPerDeg);
       
       ctx.translate(cx, fdY);
-      ctx.rotate((-cmdRoll * Math.PI) / 180);
+      // The cue shows the bank still to fly, relative to the fixed aircraft symbol (like pitch above):
+      // a right-bank command tilts it clockwise, and it lines up with the symbol once roll == commanded roll.
+      ctx.rotate(((cmdRoll - roll) * Math.PI) / 180);
 
       // Magenta Flight Director V-bar (Delta chevron cue)
       ctx.fillStyle = '#d946ef'; // Authentic avionics magenta / violet
