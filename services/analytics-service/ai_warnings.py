@@ -6,7 +6,7 @@ Monitors:
 - GLIDESLOPE UNSTABLE: Deviation from nominal 3-degree descent profile
 - TOO HIGH SPEED: Airspeed exceeding flap limits or approach targets
 - BANK ANGLE: Excessive roll angle below gate or envelope boundary
-- UNSTABILIZED APPROACH - GO AROUND: Mandatory go-around guidance
+- UNSTABILIZED - GO AROUND: approach not stabilized below the stabilization gate
 
 STRICT ZERO-MOCK:
 If any telemetry field is None or missing, marks evaluation as:
@@ -16,9 +16,24 @@ If any telemetry field is None or missing, marks evaluation as:
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("flight_warnings")
+
+# Vertical speed (ft/min) per knot of groundspeed on a 3 degree glide path:
+# 1 kt = 6076.12 ft/h = 101.27 ft/min horizontally, times tan(3 deg) = 0.05241 -> 5.307.
+GLIDE_PATH_FPM_PER_KT = math.tan(math.radians(3.0)) * 6076.12 / 60.0
+
+# Cessna 172S flap limits (POH Section 2, airspeed limitations): VFE 110 KIAS with flaps 10 deg,
+# 85 KIAS with flaps 10-30 deg. Wing flaps travel 0-30 deg (EASA TCDS IM.A.051, model 172S).
+C172S_FLAP_MAX_DEG = 30.0
+C172S_VFE_FLAPS_10_KT = 110.0
+C172S_VFE_FLAPS_FULL_KT = 85.0
+# X-Plane reports flap deployment as a 0..1 ratio of full travel; small tolerance for the 10 deg detent.
+FLAP_DETENT_TOLERANCE_DEG = 0.5
+
+GO_AROUND_WARNING = "UNSTABILIZED - GO AROUND"
 
 
 class FlightWarningsGenerator:
@@ -29,10 +44,25 @@ class FlightWarningsGenerator:
     def __init__(
         self,
         default_target_ias_kt: float = 65.0,
-        flap_vfe_limit_kt: float = 110.0,
+        vfe_first_stage_kt: float = C172S_VFE_FLAPS_10_KT,
+        vfe_full_kt: float = C172S_VFE_FLAPS_FULL_KT,
+        first_stage_flap_deg: float = 10.0,
+        flap_max_deg: float = C172S_FLAP_MAX_DEG,
     ) -> None:
         self.default_target_ias_kt = default_target_ias_kt
-        self.flap_vfe_limit_kt = flap_vfe_limit_kt
+        self.vfe_first_stage_kt = vfe_first_stage_kt
+        self.vfe_full_kt = vfe_full_kt
+        self.first_stage_flap_deg = first_stage_flap_deg
+        self.flap_max_deg = flap_max_deg
+
+    def flap_limit_kt(self, flap_ratio: float) -> Optional[float]:
+        """VFE for the current flap deflection (None with flaps up). Deflection = ratio x full travel."""
+        if flap_ratio <= 0.0:
+            return None
+        flap_deg = flap_ratio * self.flap_max_deg
+        if flap_deg <= self.first_stage_flap_deg + FLAP_DETENT_TOLERANCE_DEG:
+            return self.vfe_first_stage_kt
+        return self.vfe_full_kt
 
     def evaluate_warnings(
         self,
@@ -40,9 +70,15 @@ class FlightWarningsGenerator:
         target_ias_kt: Optional[float] = None,
         is_airborne: Optional[bool] = None,
         on_approach: Optional[bool] = None,
+        stability: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Evaluate active warnings for a single telemetry sample.
+
+        :param stability: result of StabilizedApproachMonitor.evaluate_frame for this frame.
+            When it reports an unstabilized approach below the stabilization gate, the
+            UNSTABILIZED - GO AROUND warning is raised (FSF ALAR: go around if not stabilized
+            at the gate).
 
         :param is_airborne: airborne state from FlightPhaseTracker. When omitted it is derived
             from height above ground (X-Plane's on_runway flag is "over the runway surface",
@@ -153,7 +189,7 @@ class FlightWarningsGenerator:
             }
         else:
             if on_approach and alt_agl <= 1500.0 and is_airborne and gs >= 45.0:
-                nominal_vsi = -5.2 * gs
+                nominal_vsi = -GLIDE_PATH_FPM_PER_KT * gs
                 deviation = abs(vsi - nominal_vsi)
                 is_unstable = deviation > 350.0
                 warnings_detail["GLIDESLOPE UNSTABLE"] = {
@@ -184,7 +220,8 @@ class FlightWarningsGenerator:
             }
         else:
             flaps_val = flaps if flaps is not None else 0.0
-            over_vfe = flaps_val > 0.0 and ias > self.flap_vfe_limit_kt
+            vfe_kt = self.flap_limit_kt(flaps_val)
+            over_vfe = vfe_kt is not None and ias > vfe_kt
 
             over_approach = (
                 on_approach
@@ -205,6 +242,8 @@ class FlightWarningsGenerator:
                 "severity": "CAUTION" if is_too_fast else "NORMAL",
                 "actual_ias_kt": ias,
                 "target_ias_kt": target_speed,
+                "vfe_kt": vfe_kt,
+                "flap_deg": round(flaps_val * self.flap_max_deg, 1),
                 "reason": reason,
             }
             if is_too_fast:
@@ -233,6 +272,39 @@ class FlightWarningsGenerator:
             }
             if excessive_bank:
                 active_warnings.append("BANK ANGLE")
+
+        # -------------------------------------------------------------
+        # 6. UNSTABILIZED - GO AROUND
+        # -------------------------------------------------------------
+        if stability is None:
+            warnings_detail[GO_AROUND_WARNING] = {
+                "active": False,
+                "evaluated": False,
+                "error": "STABILITY_NOT_PROVIDED",
+            }
+        elif stability.get("is_below_gate") is True and stability.get("is_stabilized") is None:
+            # Below the gate but a criterion could not be checked: never guess a go-around.
+            warnings_detail[GO_AROUND_WARNING] = {
+                "active": False,
+                "evaluated": False,
+                "error": "STABILITY_UNKNOWN: " + ", ".join(stability.get("missing_telemetry") or []),
+            }
+        else:
+            go_around = bool(
+                is_airborne
+                and on_approach
+                and stability.get("is_below_gate") is True
+                and stability.get("is_stabilized") is False
+            )
+            warnings_detail[GO_AROUND_WARNING] = {
+                "active": go_around,
+                "evaluated": True,
+                "severity": "WARNING" if go_around else "NORMAL",
+                "gate_applied": stability.get("gate_applied"),
+                "failed_rules": list(stability.get("failed_rules") or []),
+            }
+            if go_around:
+                active_warnings.append(GO_AROUND_WARNING)
 
         unique_missing = list(dict.fromkeys(missing_fields))
 

@@ -30,6 +30,7 @@ const WARNING_TEXT = {
   'GLIDESLOPE UNSTABLE': ['Нестабільна глісада', 'stu-caution'],
   'TOO HIGH SPEED': ['Завелика швидкість', 'stu-caution'],
   'BANK ANGLE': ['Завеликий крен', 'stu-caution'],
+  'UNSTABILIZED - GO AROUND': ['Захід нестабілізований нижче воріт: відхід на друге коло', 'stu-bad'],
 };
 
 function isNum(v) {

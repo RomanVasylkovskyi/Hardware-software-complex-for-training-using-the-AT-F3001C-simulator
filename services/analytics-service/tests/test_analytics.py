@@ -176,6 +176,65 @@ class TestWarningsGenerator(unittest.TestCase):
         res = self.generator.evaluate_warnings(telemetry)
         self.assertIn("TOO HIGH SPEED", res["active_warnings"])
 
+    def _speed_frame(self, ias, flap_ratio):
+        # Climbing at 3000 ft: only the flap limit can raise TOO HIGH SPEED here.
+        return {
+            "altitude_agl_ft": 3000.0,
+            "vertical_speed_fpm": 200.0,
+            "indicated_airspeed_kt": ias,
+            "groundspeed_kt": ias,
+            "flap_ratio": flap_ratio,
+            "roll_deg": 0.0,
+        }
+
+    def test_stepped_vfe_c172s(self):
+        """C172S: VFE 110 KIAS with flaps 10 deg, 85 KIAS with flaps 10-30 deg (flap travel 30 deg)."""
+        def too_fast(ias, ratio):
+            res = self.generator.evaluate_warnings(self._speed_frame(ias, ratio), is_airborne=True, on_approach=False)
+            return res["details"]["TOO HIGH SPEED"]
+
+        self.assertFalse(too_fast(100.0, 0.0)["active"])           # flaps up: no VFE
+        self.assertFalse(too_fast(100.0, 10.0 / 30.0)["active"])   # 10 deg, below 110
+        self.assertTrue(too_fast(112.0, 10.0 / 30.0)["active"])    # 10 deg, above 110
+        detail = too_fast(90.0, 20.0 / 30.0)                       # 20 deg, above 85
+        self.assertTrue(detail["active"])
+        self.assertEqual(detail["vfe_kt"], 85.0)
+        self.assertEqual(detail["flap_deg"], 20.0)
+        self.assertFalse(too_fast(84.0, 1.0)["active"])            # 30 deg, below 85
+
+    def test_glide_path_coefficient(self):
+        """3 deg glide path: VS = GS x 6076.12/60 x tan(3 deg) = 5.31 fpm per knot."""
+        from ai_warnings import GLIDE_PATH_FPM_PER_KT
+        self.assertAlmostEqual(GLIDE_PATH_FPM_PER_KT, 5.307, places=3)
+        frame = {"altitude_agl_ft": 800.0, "vertical_speed_fpm": -350.0, "indicated_airspeed_kt": 65.0,
+                 "groundspeed_kt": 65.0, "flap_ratio": 1.0, "roll_deg": 0.0}
+        detail = self.generator.evaluate_warnings(frame, is_airborne=True, on_approach=True)["details"]
+        self.assertAlmostEqual(detail["GLIDESLOPE UNSTABLE"]["nominal_3deg_vsi_fpm"], -345.0, delta=0.1)
+        self.assertFalse(detail["GLIDESLOPE UNSTABLE"]["active"])
+
+    def test_go_around_only_when_unstabilized_below_gate(self):
+        from ai_warnings import GO_AROUND_WARNING
+        frame = {"altitude_agl_ft": 400.0, "vertical_speed_fpm": -500.0, "indicated_airspeed_kt": 80.0,
+                 "groundspeed_kt": 78.0, "flap_ratio": 1.0, "roll_deg": 2.0}
+
+        def warn(stability, on_approach=True):
+            return self.generator.evaluate_warnings(frame, is_airborne=True, on_approach=on_approach,
+                                                    stability=stability)
+
+        unstable = {"is_below_gate": True, "is_stabilized": False, "failed_rules": ["airspeed"],
+                    "gate_applied": "VMC_500FT"}
+        res = warn(unstable)
+        self.assertIn(GO_AROUND_WARNING, res["active_warnings"])
+        self.assertEqual(res["details"][GO_AROUND_WARNING]["failed_rules"], ["airspeed"])
+
+        self.assertNotIn(GO_AROUND_WARNING, warn(dict(unstable, is_below_gate=False))["active_warnings"])
+        self.assertNotIn(GO_AROUND_WARNING, warn(dict(unstable, is_stabilized=True))["active_warnings"])
+        self.assertNotIn(GO_AROUND_WARNING, warn(unstable, on_approach=False)["active_warnings"])
+        unknown = warn(dict(unstable, is_stabilized=None, missing_telemetry=["MISSING_TELEMETRY: gear_ratio"]))
+        self.assertNotIn(GO_AROUND_WARNING, unknown["active_warnings"])
+        self.assertFalse(unknown["details"][GO_AROUND_WARNING]["evaluated"])
+        self.assertFalse(warn(None)["details"][GO_AROUND_WARNING]["evaluated"])
+
 
 DATA_CSV = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "data", "telemetry_essential.csv"))
 

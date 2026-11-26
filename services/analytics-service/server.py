@@ -129,6 +129,7 @@ def evaluate_with_phase(
         target_ias_kt=target_ias_kt,
         is_airborne=state.is_airborne,
         on_approach=state.on_approach,
+        stability=stability,
     )
 
     if state.touchdown is not None:
@@ -210,7 +211,7 @@ async def evaluate_single_frame(telemetry: Dict[str, Any]) -> Dict[str, Any]:
         telemetry, target_ias_kt=target_ias, is_vmc=APPROACH_IS_VMC if is_vmc is None else bool(is_vmc)
     )
     warnings_result = warnings_generator.evaluate_warnings(
-        telemetry, target_ias_kt=target_ias
+        telemetry, target_ias_kt=target_ias, stability=stability_result
     )
 
     return {
@@ -302,11 +303,17 @@ async def evaluate_session(request: SessionEvaluationRequest) -> Dict[str, Any]:
     warning_counts: Dict[str, int] = {}
     for frame in frames:
         state = tracker.update(frame)
+        stability = (
+            approach_monitor.evaluate_frame(frame, target_ias_kt=request.target_ias_kt, is_vmc=vmc)
+            if state.on_approach
+            else None
+        )
         res = warnings_generator.evaluate_warnings(
             frame,
             target_ias_kt=request.target_ias_kt,
             is_airborne=state.is_airborne,
             on_approach=state.on_approach,
+            stability=stability,
         )
         if res.get("active_warnings"):
             for w in res["active_warnings"]:
