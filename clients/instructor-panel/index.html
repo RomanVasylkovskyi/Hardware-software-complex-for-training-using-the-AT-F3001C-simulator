@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
   
   <!-- Custom Avionics CSS -->
-  <link rel="stylesheet" href="css/main.css?v=36" />
+  <link rel="stylesheet" href="css/main.css?v=37" />
 </head>
 <body>
   <!-- HEADER / SYSTEM STATUS BAR -->
@@ -52,6 +52,7 @@
         <span id="stat-hz-val" class="hdr-metric" title="Частота оновлення панелі">-- Hz</span>
         <span id="pill-telemetry" class="service-pill offline" title="Телеметрія: OFFLINE">TLM</span>
         <span id="pill-analytics" class="service-pill offline" title="Аналітика: OFFLINE">ANL</span>
+        <span id="pill-vision" class="service-pill offline hidden" title="Комп'ютерний зір: OFFLINE">VIS</span>
       </div>
     </div>
 
@@ -62,6 +63,7 @@
       <button class="nav-tab-btn" data-view="nd" title="Навігаційний дисплей карти (ND)">ND КАРТА</button>
       <button class="nav-tab-btn" data-view="standby" title="Резервні дублюючі прилади">ДУБЛЮЮЧІ</button>
       <button class="nav-tab-btn" data-view="engine" title="Контроль силової установки (EIS)">ДВИГУН (EIS)</button>
+      <button class="nav-tab-btn" data-view="copilot" id="btn-tab-copilot" title="AI Copilot: підказки курсанту">COPILOT</button>
       <button class="nav-tab-btn" data-view="journal" id="btn-tab-journal" title="Журнал польоту (CSV) та заміри затримки">ЖУРНАЛ</button>
       <button class="nav-tab-btn" data-view="settings" id="btn-tab-settings" title="Налаштування джерела даних та реплею">НАЛАШТУВАННЯ</button>
     </nav>
@@ -484,6 +486,21 @@
       </div>
     </div>
 
+    <!-- PANEL 7: AI COPILOT (rule-based hints from analytics-service) -->
+    <div class="panel-card" id="card-copilot">
+      <div class="panel-body cp-body">
+        <div class="cp-status">
+          <span class="cp-caption">AI COPILOT</span>
+          <span class="cp-chip" id="cp-phase">--</span>
+          <span class="cp-chip" id="cp-approach">--</span>
+          <span class="cp-chip hidden" id="cp-vision" title="YOLO11: положення осі ЗПС на зображенні з кабіни">--</span>
+        </div>
+        <div id="cp-primary" class="cp-primary"></div>
+        <ul id="cp-list" class="cp-list"></ul>
+        <p class="cp-footnote">Підказки формуються за критеріями стабілізованого заходу, попередженнями та оцінкою посадки. Кожна містить виміряне значення і межу, з якою його порівняно.</p>
+      </div>
+    </div>
+
     <!-- PANEL 6: FLIGHT JOURNAL (CSV) & END-TO-END LATENCY -->
     <div class="panel-card" id="card-journal">
       <div class="panel-body settings-page-body-flat">
@@ -612,6 +629,7 @@
   <script src="js/settings.js?v=32"></script>
   <script src="js/latency_probe.js?v=2"></script>
   <script src="js/journal.js?v=1"></script>
-  <script src="js/app.js?v=34"></script>
+  <script src="js/copilot.js?v=2"></script>
+  <script src="js/app.js?v=36"></script>
 </body>
 </html>

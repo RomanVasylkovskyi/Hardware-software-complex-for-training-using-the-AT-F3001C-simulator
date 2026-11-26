@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     JOURNAL_MAX_RATE_HZ: float = 50.0  # telemetry rows per second at most; 0 = every fresh frame
     AIRCRAFT_LABEL: str = "Default C172SP G1000 (X-Plane 11)"
 
+    # Computer vision (YOLO11 runway segmentation). The vision client runs on the X-Plane PC and
+    # posts results to /api/vision/result. Disabled = no "vision" field in the stream at all.
+    VISION_ENABLED: bool = False
+    VISION_STALE_SEC: float = 1.0  # older results are dropped (null), never shown as current
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

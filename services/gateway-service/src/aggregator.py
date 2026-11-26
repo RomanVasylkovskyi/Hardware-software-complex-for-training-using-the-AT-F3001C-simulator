@@ -103,6 +103,14 @@ def normalize_telemetry(raw: Any) -> Optional[Dict[str, Any]]:
             if k not in flat or flat[k] is None:
                 flat[k] = v
 
+    # 9. NAV1 deflections (null unless configured in telemetry-service)
+    if "nav" in raw and isinstance(raw["nav"], dict):
+        for k, v in raw["nav"].items():
+            if k in ("quality", "last_update"):
+                continue
+            if k not in flat or flat[k] is None:
+                flat[k] = v
+
     # Raw X-Plane channel arrays are diagnostic only; no client reads them and they
     # roughly double every message sent to the panels.
     flat.pop("raw_channels", None)
@@ -183,6 +191,11 @@ class StreamAggregator:
 
         self._tasks: list[asyncio.Task] = []
 
+        # Latest computer-vision result (posted by the vision client) and its gateway receive time.
+        self.latest_vision: Optional[Dict[str, Any]] = None
+        self.vision_received_at: float = 0.0
+        self.vision_count: int = 0
+
         # UDP receive time (telemetry-service clock) of the frame in latest_data["telemetry"].
         self.latest_source_time: Optional[float] = None
 
@@ -190,6 +203,18 @@ class StreamAggregator:
         # listener is logged and skipped; it never interrupts the stream.
         self.telemetry_listeners: List[TelemetryListener] = []
         self.analytics_listeners: List[AnalyticsListener] = []
+
+    def ingest_vision(self, result: Dict[str, Any]) -> None:
+        """Store a vision result posted by the vision client and wake the broadcaster."""
+        self.latest_vision = result
+        self.vision_received_at = time.time()
+        self.vision_count += 1
+        self.update_event.set()
+
+    def vision_status(self) -> str:
+        if self.latest_vision is None:
+            return "OFFLINE"
+        return "ONLINE" if time.time() - self.vision_received_at <= self.settings.VISION_STALE_SEC else "OFFLINE"
 
     def _notify(self, listeners: List[Callable[..., None]], *args: Any) -> None:
         for listener in list(listeners):
@@ -450,7 +475,7 @@ class StreamAggregator:
         """
         now = time.time()
         telemetry_online = self.service_status["telemetry"] == "ONLINE"
-        return {
+        payload = {
             "type": "telemetry_snapshot",
             "timestamp": now,
             "server_time_iso": datetime.now(timezone.utc).isoformat(),
@@ -471,6 +496,11 @@ class StreamAggregator:
             "runway_ident": self.settings.RUNWAY_IDENT,
             "broadcast_rate_hz": self.settings.BROADCAST_RATE_HZ,
         }
+        if self.settings.VISION_ENABLED:
+            vision_state = self.vision_status()
+            payload["service_status"]["vision"] = vision_state
+            payload["vision"] = self.latest_vision if vision_state == "ONLINE" else None
+        return payload
 
     def get_status_summary(self) -> Dict[str, Any]:
         """Detailed status overview for REST API diagnostics."""

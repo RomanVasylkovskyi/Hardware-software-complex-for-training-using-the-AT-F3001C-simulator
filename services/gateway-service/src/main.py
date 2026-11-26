@@ -6,9 +6,10 @@ Mounts and serves the Instructor Panel avionics web interface.
 
 import logging
 import secrets
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import httpx
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
@@ -310,6 +311,60 @@ async def journal_archive(session_id: str) -> Response:
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="flight_{session_id}.zip"'},
     )
+
+
+# ================= COMPUTER VISION (YOLO11 RUNWAY SEGMENTATION) =================
+
+class VisionGeometry(BaseModel):
+    rows_used: int
+    reference_row: int
+    centerline_x_px: float
+    axis_x_px: float
+    width_px: float
+    centerline_offset_norm: float
+    centerline_tilt_deg: float
+    lateral_offset_m: Optional[float] = None
+    image_width: int
+    image_height: int
+
+
+class VisionResult(BaseModel):
+    """One processed camera frame from the vision client (services/vision-service)."""
+    frame_time: float = Field(..., description="Unix time the frame was captured (vision PC clock)")
+    detected: bool
+    confidence: Optional[float] = Field(None, ge=0.0, le=1.0)
+    bbox_norm: Optional[List[float]] = Field(None, min_length=4, max_length=4)
+    geometry: Optional[VisionGeometry] = None
+    inference_ms: float = Field(..., ge=0.0)
+    pipeline_ms: float = Field(..., ge=0.0, description="Capture to result ready, vision PC")
+    model: str = Field(..., max_length=200)
+    source: str = Field(..., max_length=100)
+    axis_x_norm: float = Field(0.0, ge=-1.0, le=1.0)
+    runway_width_m: Optional[float] = Field(None, gt=0.0)
+
+
+@app.post("/api/vision/result", summary="Ingest a Computer-Vision Result", dependencies=[Depends(require_instructor)])
+async def vision_result(result: VisionResult) -> Dict[str, Any]:
+    if not settings.VISION_ENABLED:
+        raise HTTPException(status_code=409, detail="Computer vision is disabled (VISION_ENABLED=false)")
+    payload = result.model_dump()
+    payload["gateway_time"] = time.time()
+    aggregator.ingest_vision(payload)
+    journal.on_vision(payload)
+    return {"status": "ok", "received": aggregator.vision_count}
+
+
+@app.get("/api/vision/status", summary="Computer-Vision Stream Status")
+async def vision_status() -> Dict[str, Any]:
+    return {
+        "enabled": settings.VISION_ENABLED,
+        "status": aggregator.vision_status() if settings.VISION_ENABLED else "DISABLED",
+        "results_received": aggregator.vision_count,
+        "seconds_since_result": (
+            round(time.time() - aggregator.vision_received_at, 2) if aggregator.latest_vision is not None else None
+        ),
+        "latest": aggregator.latest_vision,
+    }
 
 
 @app.get("/api/latency", summary="End-to-End Latency Statistics per Connected Screen")

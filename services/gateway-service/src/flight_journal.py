@@ -35,7 +35,7 @@ except ImportError:
 logger = logging.getLogger("gateway.journal")
 
 JOURNAL_VERSION = 1
-SESSION_FILES = ("telemetry.csv", "events.csv", "latency.csv", "session.json")
+SESSION_FILES = ("telemetry.csv", "events.csv", "latency.csv", "vision.csv", "session.json")
 SESSION_ID_RE = re.compile(r"^\d{8}T\d{6}Z(?:-\d+)?$")
 FLUSH_INTERVAL_SEC = 1.0
 
@@ -75,12 +75,18 @@ TELEMETRY_COLUMNS: Tuple[Tuple[str, str], ...] = (
     ("oil_press_psi", "oil_press_psi"),
     ("oil_temp_c", "oil_temp_c"),
     ("fuel_qty_gal", "fuel_qty_gal"),
+    ("nav1_loc_dots", "nav1_loc_dots"),
+    ("nav1_gs_dots", "nav1_gs_dots"),
 )
-ANALYTICS_COLUMNS = ("flight_phase", "approach_status", "below_gate", "failed_rules", "active_warnings")
+ANALYTICS_COLUMNS = ("flight_phase", "approach_status", "below_gate", "failed_rules", "active_warnings", "copilot_hint")
 TELEMETRY_HEADER = (
     ["time_sec"] + [c for c, _ in TELEMETRY_COLUMNS] + list(ANALYTICS_COLUMNS) + ["source_unix", "gateway_unix"]
 )
 EVENTS_HEADER = ["unix_time", "time_sec", "event", "value", "detail"]
+VISION_HEADER = [
+    "frame_unix", "gateway_unix", "detected", "confidence", "centerline_offset_norm", "centerline_tilt_deg",
+    "lateral_offset_m", "width_px", "inference_ms", "pipeline_ms", "frame_to_gateway_ms", "model",
+]
 LATENCY_HEADER = [
     "source_unix", "client_id", "device", "view",
     "server_ms", "network_ms", "render_ms", "e2e_ms", "rtt_ms", "sync_uncertainty_ms",
@@ -116,10 +122,13 @@ class _ActiveSession:
     telemetry_file: TextIO
     events_file: TextIO
     latency_file: TextIO
+    vision_file: TextIO
     telemetry_writer: Any
     events_writer: Any
     latency_writer: Any
+    vision_writer: Any
     telemetry_rows: int = 0
+    vision_rows: int = 0
     event_rows: int = 0
     latency_rows: int = 0
     last_source_time: Optional[float] = None
@@ -130,6 +139,8 @@ class _ActiveSession:
     below_gate: Optional[bool] = None
     failed_rules: Tuple[str, ...] = ()
     warnings: Tuple[str, ...] = ()
+    copilot_primary: str = ""
+    hint_counts: Dict[str, int] = field(default_factory=dict)
     touchdowns: List[Dict[str, Any]] = field(default_factory=list)
     seen_touchdowns: set = field(default_factory=set)
     warning_counts: Dict[str, int] = field(default_factory=dict)
@@ -170,6 +181,7 @@ class FlightJournal:
             "telemetry_rows": s.telemetry_rows,
             "event_rows": s.event_rows,
             "latency_rows": s.latency_rows,
+            "vision_rows": s.vision_rows,
             "meta": s.meta,
         }
 
@@ -201,13 +213,13 @@ class FlightJournal:
 
         files: List[TextIO] = []
         try:
-            for name in ("telemetry.csv", "events.csv", "latency.csv"):
+            for name in ("telemetry.csv", "events.csv", "latency.csv", "vision.csv"):
                 files.append(open(path / name, "w", newline="", encoding="utf-8"))
         except OSError:
             for f in files:
                 f.close()
             raise
-        telemetry_file, events_file, latency_file = files
+        telemetry_file, events_file, latency_file, vision_file = files
 
         session = _ActiveSession(
             session_id=session_id,
@@ -217,14 +229,17 @@ class FlightJournal:
             telemetry_file=telemetry_file,
             events_file=events_file,
             latency_file=latency_file,
+            vision_file=vision_file,
             telemetry_writer=csv.writer(telemetry_file),
             events_writer=csv.writer(events_file),
             latency_writer=csv.writer(latency_file),
+            vision_writer=csv.writer(vision_file),
             last_flush=now,
         )
         session.telemetry_writer.writerow(TELEMETRY_HEADER)
         session.events_writer.writerow(EVENTS_HEADER)
         session.latency_writer.writerow(LATENCY_HEADER)
+        session.vision_writer.writerow(VISION_HEADER)
         self._session = session
         self._event(session, now, "SESSION_START", "", meta)
         self._write_session_json(session, stopped_unix=None)
@@ -239,7 +254,7 @@ class FlightJournal:
         now = time.time()
         self._event(s, now, "SESSION_STOP", "", {"telemetry_rows": s.telemetry_rows})
         summary = self._write_session_json(s, stopped_unix=now)
-        for f in (s.telemetry_file, s.events_file, s.latency_file):
+        for f in (s.telemetry_file, s.events_file, s.latency_file, s.vision_file):
             f.close()
         self._session = None
         logger.info("Flight journal stopped: %s (%d telemetry rows)", s.path, s.telemetry_rows)
@@ -272,6 +287,7 @@ class FlightJournal:
             _csv_value(s.below_gate),
             "|".join(s.failed_rules),
             "|".join(s.warnings),
+            s.copilot_primary,
             _csv_value(source_time),
             round(gateway_rx, 6),
         ])
@@ -318,6 +334,18 @@ class FlightJournal:
                 self._event(s, gateway_rx, "WARNING_OFF", w, None)
         s.warnings = current
 
+        copilot = result.get("copilot")
+        if isinstance(copilot, dict):
+            primary = copilot.get("primary")
+            s.copilot_primary = primary.get("id", "") if isinstance(primary, dict) else ""
+            hints = {h.get("id"): h for h in copilot.get("hints") or [] if isinstance(h, dict)}
+            for hint_id in copilot.get("new_hint_ids") or []:
+                hint = hints.get(hint_id) or {}
+                s.hint_counts[hint_id] = s.hint_counts.get(hint_id, 0) + 1
+                self._event(s, gateway_rx, "COPILOT_HINT", hint_id, {
+                    "level": hint.get("level"), "category": hint.get("category"), "text": hint.get("text"),
+                })
+
         landing = result.get("landing_score") or {}
         if isinstance(landing, dict) and landing.get("status") == "TOUCHDOWN_EVALUATED":
             td_id = landing.get("touchdown_id")
@@ -344,6 +372,24 @@ class FlightJournal:
             ])
             series.append(sample.e2e_ms)
             s.latency_rows += 1
+        self._maybe_flush(s, time.time())
+
+    def on_vision(self, result: Dict[str, Any]) -> None:
+        s = self._session
+        if s is None:
+            return
+        geometry = result.get("geometry") or {}
+        frame_t, gw_t = result.get("frame_time"), result.get("gateway_time")
+        s.vision_writer.writerow([
+            _csv_value(frame_t), _csv_value(gw_t), _csv_value(result.get("detected")),
+            _csv_value(result.get("confidence")), _csv_value(geometry.get("centerline_offset_norm")),
+            _csv_value(geometry.get("centerline_tilt_deg")), _csv_value(geometry.get("lateral_offset_m")),
+            _csv_value(geometry.get("width_px")), _csv_value(result.get("inference_ms")),
+            _csv_value(result.get("pipeline_ms")),
+            "" if frame_t is None or gw_t is None else round((gw_t - frame_t) * 1000.0, 2),
+            result.get("model", ""),
+        ])
+        s.vision_rows += 1
         self._maybe_flush(s, time.time())
 
     # -------------------------------------------------------------- sessions
@@ -423,7 +469,7 @@ class FlightJournal:
 
     @staticmethod
     def _flush(s: _ActiveSession) -> None:
-        for f in (s.telemetry_file, s.events_file, s.latency_file):
+        for f in (s.telemetry_file, s.events_file, s.latency_file, s.vision_file):
             f.flush()
         s.last_flush = time.time()
 
@@ -442,7 +488,9 @@ class FlightJournal:
             "telemetry_rows": s.telemetry_rows,
             "event_rows": s.event_rows,
             "latency_rows": s.latency_rows,
+            "vision_rows": s.vision_rows,
             "warning_onsets": dict(s.warning_counts),
+            "copilot_hint_onsets": dict(s.hint_counts),
             "touchdowns": [
                 {
                     "touchdown_id": td.get("touchdown_id"),

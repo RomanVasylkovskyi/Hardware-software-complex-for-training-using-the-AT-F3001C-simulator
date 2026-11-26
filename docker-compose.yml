@@ -14,6 +14,8 @@ services:
       - TELEM_UDP_PORT=49000
       - TELEM_WS_BROADCAST_RATE_HZ=${TELEMETRY_MAX_RATE_HZ:-50}
       - TELEM_AIRPORT_ICAO=${AIRPORT_ICAO:-UKLL}
+      - TELEM_NAV1_LOC_FIELD=${NAV1_LOC_FIELD:-}
+      - TELEM_NAV1_GS_FIELD=${NAV1_GS_FIELD:-}
     volumes:
       - ./data:/app/data:ro
       - telemetry-uploads:/app/uploads
@@ -33,6 +35,9 @@ services:
       - RUNWAY_IDENT=${RUNWAY_IDENT:-13}
       - TARGET_IAS_KT=${TARGET_IAS_KT:-65}
       - APPROACH_IS_VMC=${APPROACH_IS_VMC:-false}
+      - APPROACH_TYPE=${APPROACH_TYPE:-VISUAL}
+      - ILS_MAX_DEVIATION_DOTS=${ILS_MAX_DEVIATION_DOTS:-1.0}
+      - GO_AROUND_MIN_AGL_FT=${GO_AROUND_MIN_AGL_FT:-0}
     volumes:
       - ./data:/app/data:ro
     networks:
@@ -59,6 +64,8 @@ services:
       - RUNWAY_IDENT=${RUNWAY_IDENT:-13}
       - INSTRUCTOR_TOKEN=${INSTRUCTOR_TOKEN:-}
       - JOURNAL_MAX_RATE_HZ=${JOURNAL_MAX_RATE_HZ:-50}
+      # YOLO11 runway vision: the client runs on the X-Plane PC (services/vision-service)
+      - VISION_ENABLED=${VISION_ENABLED:-false}
     volumes:
       - ./clients/instructor-panel:/app/clients/instructor-panel:ro
       # Flight journal sessions (CSV) are written here and stay on the host after restarts.

@@ -51,6 +51,7 @@ class InstructorPanelApp {
     this.hzVal = document.getElementById('stat-hz-val');
     this.telemetryPill = document.getElementById('pill-telemetry');
     this.analyticsPill = document.getElementById('pill-analytics');
+    this.visionPill = document.getElementById('pill-vision');
     this.zuluClock = document.getElementById('header-zulu-clock');
     this.sessionTimer = document.getElementById('header-session-time');
 
@@ -183,7 +184,7 @@ class InstructorPanelApp {
   }
 
   setView(viewName) {
-    const validViews = ['all', 'pfd', 'nd', 'standby', 'engine', 'settings', 'journal'];
+    const validViews = ['all', 'pfd', 'nd', 'standby', 'engine', 'settings', 'journal', 'copilot'];
     if (!validViews.includes(viewName)) viewName = 'all';
 
     this.activeView = viewName;
@@ -236,6 +237,10 @@ class InstructorPanelApp {
       }
       if (viewName === 'engine' || viewName === 'all') {
         this.engine.update(this.lastPayload.telemetry, isTelemetryOnline);
+      }
+      if (viewName === 'copilot' && window.copilotPanel) {
+        const analyticsOnline = (this.serviceStatus.analytics === 'ONLINE') && isTelemetryOnline;
+        window.copilotPanel.update(this.lastPayload.analytics, analyticsOnline, this.lastPayload);
       }
     }
 
@@ -393,6 +398,8 @@ class InstructorPanelApp {
       if (this.standby) this.standby.update(payload.telemetry, isTelemetryOnline);
     } else if (active === 'engine') {
       this.engine.update(payload.telemetry, isTelemetryOnline);
+    } else if (active === 'copilot' && window.copilotPanel) {
+      window.copilotPanel.update(payload.analytics, isAnalyticsOnline, payload);
     }
   }
 
@@ -421,6 +428,12 @@ class InstructorPanelApp {
   updateServicePills() {
     this.setPill(this.telemetryPill, 'Телеметрія', this.serviceStatus.telemetry);
     this.setPill(this.analyticsPill, 'Аналітика', this.serviceStatus.analytics);
+    // Vision is optional: the pill exists only when the gateway reports the service at all.
+    if (this.visionPill) {
+      const hasVision = typeof this.serviceStatus.vision === 'string';
+      this.visionPill.classList.toggle('hidden', !hasVision);
+      if (hasVision) this.setPill(this.visionPill, "Комп'ютерний зір", this.serviceStatus.vision);
+    }
   }
 
   setPill(element, label, status) {
@@ -450,6 +463,7 @@ class InstructorPanelApp {
       this.standby.update(null, false);
     }
     this.alerts.update(null, null, false);
+    if (window.copilotPanel) window.copilotPanel.update(null, false);
   }
 
   updateClocks() {

@@ -138,6 +138,11 @@ class TestFlightJournal(unittest.TestCase):
                    "rating": "GOOD", "touchdown_time_sec": 950.2}
         self.journal.on_analytics(analytics_result(phase="LANDING_ROLL", landing=landing), t + 4)
         self.journal.on_analytics(analytics_result(phase="LANDING_ROLL", landing=landing), t + 4.1)
+        hinted = analytics_result(status="UNSTABILIZED")
+        hinted["copilot"] = {"primary": {"id": "go_around"}, "new_hint_ids": ["go_around"],
+                             "hints": [{"id": "go_around", "level": "CRITICAL", "category": "approach",
+                                        "text": "Виконайте відхід на друге коло."}]}
+        self.journal.on_analytics(hinted, t + 5)
         summary = self.journal.stop()
 
         events = [(e["event"], e["value"]) for e in read_csv(self.root / sid / "events.csv")]
@@ -150,6 +155,8 @@ class TestFlightJournal(unittest.TestCase):
         self.assertEqual(events.count(("TOUCHDOWN", "81.5")), 1)
         self.assertEqual(events[-1][0], "SESSION_STOP")
         self.assertEqual(summary["warning_onsets"], {"SINK RATE": 1})
+        self.assertIn(("COPILOT_HINT", "go_around"), events)
+        self.assertEqual(summary["copilot_hint_onsets"], {"go_around": 1})
         self.assertEqual(summary["touchdowns"][0]["landing_score"], 81.5)
 
     def test_listing_download_and_path_safety(self):
@@ -167,7 +174,7 @@ class TestFlightJournal(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(self.journal.session_archive(sid))) as zf:
             self.assertEqual(
                 sorted(zf.namelist()),
-                sorted(f"{sid}/{n}" for n in ("telemetry.csv", "events.csv", "latency.csv", "session.json")),
+                sorted(f"{sid}/{n}" for n in ("telemetry.csv", "events.csv", "latency.csv", "vision.csv", "session.json")),
             )
         with self.assertRaises(FileNotFoundError):
             self.journal.session_archive("20000101T000000Z")
@@ -295,3 +302,54 @@ class TestJournalApi(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestVisionIngest(unittest.TestCase):
+    RESULT = {
+        "frame_time": 0.0, "detected": True, "confidence": 0.91, "bbox_norm": [0.3, 0.5, 0.7, 1.0],
+        "geometry": {"rows_used": 120, "reference_row": 719, "centerline_x_px": 600.0, "axis_x_px": 640.0,
+                     "width_px": 300.0, "centerline_offset_norm": -0.0625, "centerline_tilt_deg": 2.0,
+                     "lateral_offset_m": 4.8, "image_width": 1280, "image_height": 720},
+        "inference_ms": 14.2, "pipeline_ms": 21.0, "model": "runway-yolo11n-seg.pt", "source": "screen",
+        "axis_x_norm": 0.0, "runway_width_m": 36.0,
+    }
+
+    def test_disabled_by_default_and_no_field_in_stream(self):
+        from fastapi.testclient import TestClient
+        import main
+        client = TestClient(main.app)
+        self.assertFalse(main.settings.VISION_ENABLED)
+        self.assertNotIn("vision", main.aggregator.get_unified_payload())
+        self.assertEqual(client.post("/api/vision/result", json=dict(self.RESULT, frame_time=time.time())).status_code, 409)
+
+    def test_enabled_ingest_staleness_and_journal(self):
+        from fastapi.testclient import TestClient
+        import main
+        original = (main.settings.VISION_ENABLED, main.settings.VISION_STALE_SEC, main.journal.root)
+        with tempfile.TemporaryDirectory() as tmp:
+            main.settings.VISION_ENABLED = True
+            main.journal.root = Path(tmp)
+            try:
+                client = TestClient(main.app)
+                payload = main.aggregator.get_unified_payload()
+                self.assertIn("vision", payload)
+                sid = main.journal.start()["session_id"]
+                res = client.post("/api/vision/result", json=dict(self.RESULT, frame_time=time.time()))
+                self.assertEqual(res.status_code, 200, res.text)
+                self.assertEqual(client.post("/api/vision/result", json=dict(self.RESULT, confidence=1.7)).status_code, 422)
+                payload = main.aggregator.get_unified_payload()
+                self.assertEqual(payload["service_status"]["vision"], "ONLINE")
+                self.assertEqual(payload["vision"]["geometry"]["lateral_offset_m"], 4.8)
+                main.settings.VISION_STALE_SEC = 0.0
+                time.sleep(0.01)
+                stale = main.aggregator.get_unified_payload()
+                self.assertIsNone(stale["vision"])  # an old result is never shown as current
+                summary = main.journal.stop()
+                self.assertEqual(summary["vision_rows"], 1)
+                rows = read_csv(Path(tmp) / sid / "vision.csv")
+                self.assertEqual(rows[0]["lateral_offset_m"], "4.8")
+                self.assertEqual(rows[0]["detected"], "1")
+            finally:
+                main.journal.close()
+                main.settings.VISION_ENABLED, main.settings.VISION_STALE_SEC, main.journal.root = original
+                main.aggregator.latest_vision = None

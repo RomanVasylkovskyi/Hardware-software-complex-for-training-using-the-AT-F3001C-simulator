@@ -162,6 +162,8 @@
     category: 'Категорія', calculation_method: 'Метод',
     touchdown_id: 'Торкання №', detection_method: 'Метод виявлення',
     vfe_kt: 'VFE', flap_deg: 'Закрилки',
+    ils_deviation: 'ILS', localizer_dots: 'Курсовий маяк, точки', glideslope_dots: 'Глісада, точки',
+    max_allowed_dots: 'Допустимо, точки', min_agl_ft: 'Нижня межа',
   };
   // Path segments that only group children and add nothing to the label.
   const SILENT_SEGMENTS = new Set(['details', 'breakdown']);
@@ -368,6 +370,21 @@
     return rows;
   }
 
+  const COPILOT_LEVELS = {
+    CRITICAL: ['Негайно', 'bad'],
+    CORRECT: ['Виправте', 'warn'],
+    ADVISE: ['Порада', ''],
+  };
+
+  /** One row per active copilot hint, most urgent first (order comes from the server). */
+  function copilotRows(copilot) {
+    if (!copilot || !Array.isArray(copilot.hints)) return [];
+    return copilot.hints.map((hint) => {
+      const [label, tone] = COPILOT_LEVELS[hint.level] || [hint.level || '—', ''];
+      return { key: `copilot.${hint.id}`, label, text: String(hint.text || ''), tone };
+    });
+  }
+
   // ------------------------------------------------------------------ panel
 
   class ValuesPanel {
@@ -390,6 +407,7 @@
         key, fields, section: new Section(body, title),
       }));
       this.other = new Section(body, 'Інше');
+      this.copilot = new Section(body, 'AI Copilot · підказки');
       this.analytics = ANALYTICS_SECTIONS.map(([key, title]) => ({
         key, section: new Section(body, `Аналітика · ${title}`),
       }));
@@ -434,6 +452,11 @@
 
       const an = payload && payload.analytics && typeof payload.analytics === 'object' ? payload.analytics : null;
       const knownAnalytics = new Set(this.analytics.map((a) => a.key));
+      knownAnalytics.add('copilot');
+      layoutChanged = this.copilot.setRows(
+        copilotRows(an && an.copilot),
+        an ? 'підказок немає' : 'аналітика недоступна',
+      ) || layoutChanged;
       for (const a of this.analytics) {
         const obj = an && an[a.key] && typeof an[a.key] === 'object' ? an[a.key] : null;
         layoutChanged = a.section.setRows(obj ? analyticsRows(obj) : [], an ? 'немає даних' : 'аналітика недоступна') || layoutChanged;
