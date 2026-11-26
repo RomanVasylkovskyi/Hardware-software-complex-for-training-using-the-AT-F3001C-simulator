@@ -186,5 +186,18 @@ class TestGatewayService(unittest.TestCase):
         finally:
             main.settings.INSTRUCTOR_TOKEN = original
 
+
+    def test_student_dashboard_endpoint_serves_read_only_page(self):
+        from fastapi.testclient import TestClient
+        import main
+        client = TestClient(main.app)
+        resp = client.get("/student")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("text/html", resp.headers["content-type"])
+        body = resp.text
+        # No instructor control surface on the student page
+        self.assertNotIn("settings.js", body)
+        self.assertNotIn("/api/replay", body)
+
 if __name__ == "__main__":
     unittest.main()

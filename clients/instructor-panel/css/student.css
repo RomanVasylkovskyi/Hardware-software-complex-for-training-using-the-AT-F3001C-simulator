@@ -1,0 +1,209 @@
+/* ==========================================================================
+   Student dashboard (/student): Telemetry | Map / Navigation | AI Analysis
+   Builds on main.css (variables, header, panel cards, ND map styles).
+   ========================================================================== */
+
+.stu-header {
+  justify-content: space-between;
+}
+
+.stu-role {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  color: #000000;
+  background-color: var(--avionics-cyan);
+}
+
+.stu-header-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-right: 16px;
+}
+
+.stu-source {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* The instructor header hides these below 1366 px to make room for alerts; the student header has room. */
+.student-page .hdr-conn,
+.student-page .hdr-metric {
+  display: inline-block;
+}
+
+.stu-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(300px, 1fr) minmax(360px, 1.4fr) minmax(300px, 1fr);
+  gap: 2px;
+  background-color: var(--bg-card-border);
+}
+
+.stu-card {
+  min-height: 0;
+}
+
+/* ---------- Telemetry ---------- */
+.stu-telemetry-body {
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  overflow-y: auto;
+}
+
+.stu-readouts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 0;
+}
+
+.stu-readout {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 8px 10px;
+  background: #080d17;
+  border: 1px solid #1e293b;
+  border-radius: 4px;
+}
+
+.stu-readout dt {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-dim);
+}
+
+.stu-readout dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--avionics-green);
+}
+
+.stu-readout small {
+  font-size: 0.66rem;
+  font-weight: 400;
+  color: var(--text-dim);
+}
+
+.stu-gauges {
+  flex: 1;
+  min-height: 180px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.stu-gauge {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.stu-gauge canvas {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  max-height: 320px;
+}
+
+.stu-gauge span {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  color: var(--text-dim);
+}
+
+/* ---------- AI Analysis ---------- */
+.stu-phase {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.stu-analysis-body {
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  overflow-y: auto;
+}
+
+.stu-status-label {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+}
+
+.stu-approach {
+  font-family: var(--font-mono);
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.stu-approach.stu-good { color: var(--avionics-green); }
+.stu-approach.stu-caution { color: var(--avionics-yellow); }
+.stu-approach.stu-bad { color: var(--avionics-red); }
+.stu-approach.stu-neutral { color: var(--text-muted); }
+
+.stu-gate {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  min-height: 1em;
+}
+
+.stu-list {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stu-list li {
+  padding: 6px 8px;
+  border-left: 3px solid var(--text-dim);
+  background: #080d17;
+  font-size: 0.8rem;
+}
+
+.stu-list li.stu-bad { border-left-color: var(--avionics-red); }
+.stu-list li.stu-caution { border-left-color: var(--avionics-yellow); }
+.stu-list li.stu-empty { color: var(--text-dim); border-left-color: #1e293b; }
+
+.stu-chart-wrap {
+  flex: 1;
+  min-height: 140px;
+  position: relative;
+}
+
+#stu-vs-chart {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* ---------- Narrow screens (laptops in portrait, small PCs) ---------- */
+@media (max-width: 1100px) {
+  body.student-page {
+    overflow-y: auto;
+  }
+  .stu-grid {
+    grid-template-columns: 1fr;
+    grid-auto-rows: minmax(420px, auto);
+  }
+}

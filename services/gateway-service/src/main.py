@@ -288,6 +288,20 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
 
 # Mount static instructor-panel files
 static_dir = settings.resolve_static_dir()
+
+
+@app.get("/student", summary="Student Dashboard (read-only)", include_in_schema=True)
+async def student_dashboard() -> FileResponse:
+    """
+    Read-only web dashboard for student PCs: telemetry, map and AI analysis.
+    Uses the same /ws/telemetry stream as the instructor panel and has no control actions.
+    Registered before the static mount at "/", which would otherwise shadow this path.
+    """
+    page = static_dir / "student.html"
+    if not page.is_file():
+        raise HTTPException(status_code=404, detail="Student dashboard is not deployed")
+    return FileResponse(page, media_type="text/html")
+
 if static_dir.exists():
     logger.info("Mounting Instructor Panel static directory from: %s", static_dir)
     app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="instructor-panel")
