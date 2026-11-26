@@ -12,6 +12,7 @@ For every session the script writes <out>/<session_id>/:
     latency_by_screen.csv    end-to-end latency statistics per screen (ms)
     flight_profile.png       height AGL, IAS and vertical speed with flight phases and warnings
     latency_e2e.png          distribution of end-to-end latency per screen
+    vision.csv / vision_vs_gps.png   (sessions with computer vision) camera vs GPS lateral offset
 and <out>/sessions.csv with one row per session (for comparison tables).
 
 Only values recorded in the journal are used; anything missing is reported as missing.
@@ -31,6 +32,8 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 GATES_FT = (1000.0, 500.0)
+REPO_ROOT = Path(__file__).resolve().parent.parent
+MAX_VISION_MATCH_SEC = 0.2  # pair a camera frame with telemetry at most this far apart
 TARGET_LATENCY_MS = (50.0, 70.0)  # ТЗ: end-to-end delay of the displays
 
 
@@ -96,6 +99,7 @@ class Session:
         self.telemetry = read_csv(path / "telemetry.csv")
         self.events = read_csv(path / "events.csv")
         self.latency = read_csv(path / "latency.csv")
+        self.vision = read_csv(path / "vision.csv")
 
     # ------------------------------------------------------------- telemetry
 
@@ -209,6 +213,83 @@ class Session:
         return {name: {col: describe(vals) for col, vals in cols.items()} for name, cols in groups.items()}
 
 
+# ------------------------------------------------------------------- vision
+
+def load_runway(key: str) -> Optional[Dict[str, float]]:
+    """Runway threshold and heading from services/analytics-service/runways.py."""
+    sys.path.insert(0, str(REPO_ROOT / "services" / "analytics-service"))
+    try:
+        from runways import AIRPORT_RUNWAY_DB
+    except ImportError as e:
+        print(f"Runway database not available: {e}", file=sys.stderr)
+        return None
+    return AIRPORT_RUNWAY_DB.get(key)
+
+
+def signed_cross_track_m(lat: float, lon: float, rwy: Dict[str, float]) -> float:
+    """
+    Cross-track distance from the runway centerline, positive = right of the runway direction.
+    Same great-circle formula as LandingScoreEvaluator.calculate_gps_cross_track_m, sign kept.
+    """
+    r_earth = 6371000.0
+    lat1, lon1 = math.radians(rwy["threshold_lat"]), math.radians(rwy["threshold_lon"])
+    lat2, lon2 = math.radians(lat), math.radians(lon)
+    dlat, dlon = lat2 - lat1, lon2 - lon1
+    a = math.sin(dlat / 2.0) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2.0) ** 2
+    d12 = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
+    brg = math.atan2(math.sin(dlon) * math.cos(lat2),
+                     math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(dlon))
+    return math.asin(math.sin(d12) * math.sin(brg - math.radians(rwy["heading_deg"]))) * r_earth
+
+
+def vision_pairs(session: "Session", rwy: Optional[Dict[str, float]]) -> List[Dict[str, float]]:
+    """Camera results matched to the nearest telemetry frame (by UDP receive time)."""
+    if not session.vision or rwy is None:
+        return []
+    tel = []
+    for row in session.telemetry:
+        src, lat, lon = to_float(row.get("source_unix")), to_float(row.get("latitude")), to_float(row.get("longitude"))
+        if src is not None and lat is not None and lon is not None:
+            tel.append((src, lat, lon, to_float(row.get("altitude_agl_ft")), to_float(row.get("time_sec"))))
+    if not tel:
+        return []
+    tel.sort()
+    times = [t[0] for t in tel]
+    import bisect
+
+    pairs = []
+    for row in session.vision:
+        cv_m, frame_t = to_float(row.get("lateral_offset_m")), to_float(row.get("frame_unix"))
+        if cv_m is None or frame_t is None or row.get("detected") != "1":
+            continue
+        i = bisect.bisect_left(times, frame_t)
+        best = min((j for j in (i - 1, i) if 0 <= j < len(tel)), key=lambda j: abs(times[j] - frame_t))
+        if abs(times[best] - frame_t) > MAX_VISION_MATCH_SEC:
+            continue
+        _, lat, lon, agl, t_rel = tel[best]
+        pairs.append({"time_sec": t_rel, "agl_ft": agl, "cv_m": cv_m, "gps_m": signed_cross_track_m(lat, lon, rwy)})
+    return pairs
+
+
+def vision_summary(session: "Session", rwy: Optional[Dict[str, float]]) -> Optional[Dict[str, Any]]:
+    if not session.vision:
+        return None
+    detected = [r for r in session.vision if r.get("detected") == "1"]
+    pairs = vision_pairs(session, rwy)
+    errors = [p["cv_m"] - p["gps_m"] for p in pairs]
+    return {
+        "frames": len(session.vision),
+        "detection_rate": len(detected) / len(session.vision),
+        "inference_ms": describe(to_float(r.get("inference_ms")) for r in session.vision if to_float(r.get("inference_ms")) is not None),
+        "pipeline_ms": describe(to_float(r.get("pipeline_ms")) for r in session.vision if to_float(r.get("pipeline_ms")) is not None),
+        "frame_to_gateway_ms": describe(
+            to_float(r.get("frame_to_gateway_ms")) for r in session.vision if to_float(r.get("frame_to_gateway_ms")) is not None),
+        "pairs": len(pairs),
+        "error_m": describe(errors),
+        "abs_error_m": describe(abs(e) for e in errors),
+    }
+
+
 # ------------------------------------------------------------------- output
 
 def write_latency_csv(session: Session, out_dir: Path) -> None:
@@ -243,7 +324,7 @@ def write_latency_csv(session: Session, out_dir: Path) -> None:
             ])
 
 
-def write_summary_md(session: Session, out_dir: Path) -> None:
+def write_summary_md(session: Session, out_dir: Path, rwy: Optional[Dict[str, float]] = None) -> None:
     m = session.meta
     lines = [
         f"# Сесія {session.id}",
@@ -302,6 +383,22 @@ def write_summary_md(session: Session, out_dir: Path) -> None:
                          f"{mean_of('render_ms')} | {sync_text} |")
     else:
         lines.append("Замірів затримки в сесії немає (жоден екран не був підключений під час запису).")
+
+    vis = vision_summary(session, rwy)
+    if vis is not None:
+        lines += ["", "## Комп'ютерний зір (YOLO11)", ""]
+        lines.append(f"- Кадрів: {vis['frames']}; ЗПС виявлено: {vis['detection_rate'] * 100:.1f} %")
+        for key, label in (("inference_ms", "Інференс моделі"), ("pipeline_ms", "Кадр → результат"),
+                           ("frame_to_gateway_ms", "Кадр → шлюз")):
+            st = vis[key]
+            if st:
+                lines.append(f"- {label}, мс: середнє {st['mean']:.1f}, p95 {st['p95']:.1f}, макс {st['max']:.1f} (n = {st['n']})")
+        if vis["pairs"]:
+            err, aerr = vis["error_m"], vis["abs_error_m"]
+            lines.append(f"- Бічне відхилення: камера − GPS, м: середнє {err['mean']:.2f}, СКВ {err['sd']:.2f}; "
+                         f"|похибка| p50 {aerr['p50']:.2f}, p95 {aerr['p95']:.2f} (пар кадр/телеметрія: {vis['pairs']})")
+        else:
+            lines.append("- Порівняння з GPS неможливе: немає метричних оцінок (не задано ширину ЗПС) або даних ЗПС.")
     (out_dir / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -361,6 +458,23 @@ def plot_session(session: Session, out_dir: Path, plt: Any) -> None:
         plt.close(fig)
 
 
+def plot_vision(pairs: List[Dict[str, float]], out_dir: Path, plt: Any) -> None:
+    if not pairs:
+        return
+    fig, ax = plt.subplots(figsize=(10, 4))
+    ax.plot([p["time_sec"] for p in pairs], [p["gps_m"] for p in pairs], color="#1f4e79", lw=1.2, label="GPS (X-Plane)")
+    ax.plot([p["time_sec"] for p in pairs], [p["cv_m"] for p in pairs], color="#c55a11", lw=0, marker=".", ms=3,
+            label="Камера (YOLO11)")
+    ax.axhline(0, color="black", lw=0.6)
+    ax.set_xlabel("Час від початку запису, с")
+    ax.set_ylabel("Відхилення від осі ЗПС, м (+ праворуч)")
+    ax.grid(True, alpha=0.3)
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(out_dir / "vision_vs_gps.png", dpi=200)
+    plt.close(fig)
+
+
 def session_row(session: Session) -> Dict[str, Any]:
     tds = session.touchdowns()
     gates = session.gate_status()
@@ -403,6 +517,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="+", type=Path, help="journal folder or session folders")
     ap.add_argument("--out", type=Path, default=None, help="output folder (default: <journal>/_reports)")
+    ap.add_argument("--runway", default=None, help="runway key for the camera-vs-GPS comparison, e.g. UKLL:13 "
+                    "(default: from each session's airport and runway)")
     args = ap.parse_args()
 
     sessions = find_sessions(args.paths)
@@ -425,10 +541,19 @@ def main() -> int:
         session = Session(path)
         out_dir = out_root / session.id
         out_dir.mkdir(parents=True, exist_ok=True)
-        write_summary_md(session, out_dir)
+        key = args.runway or f"{session.meta.get('airport_icao', '')}:{session.meta.get('runway_ident', '')}"
+        rwy = load_runway(key) if session.vision else None
+        write_summary_md(session, out_dir, rwy)
         write_latency_csv(session, out_dir)
+        pairs = vision_pairs(session, rwy)
+        if pairs:
+            with open(out_dir / "vision.csv", "w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=list(pairs[0].keys()))
+                w.writeheader()
+                w.writerows(pairs)
         if plt is not None:
             plot_session(session, out_dir, plt)
+            plot_vision(pairs, out_dir, plt)
         rows.append(session_row(session))
         print(f"{session.id}: {len(session.telemetry)} rows, {len(session.events)} events, "
               f"{len(session.latency)} latency samples -> {out_dir}")
