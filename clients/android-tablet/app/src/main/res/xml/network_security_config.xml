@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The gateway is reached by its LAN IP over HTTP; Android domain-config cannot match IP ranges,
+     so cleartext is permitted globally and MainActivity restricts navigation to that server. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
