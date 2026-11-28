@@ -274,7 +274,7 @@ class TrainingCopilot:
             score = _num(part.get("score")) if isinstance(part, dict) and part.get("evaluated", True) else None
             if score is not None and (worst_score is None or score < worst_score):
                 worst_key, worst_score = key, score
-        text = f"Посадка оцінена в {_fmt(_num(landing.get('landing_score')), 1)} балів ({landing.get('rating') or '—'})."
+        text = f"Посадка оцінена в {_fmt(_num(landing.get('landing_score')), 1)} бала ({landing.get('rating') or '—'})."
         detail: Dict[str, Any] = {"touchdown_id": landing.get("touchdown_id"), "landing_score": landing.get("landing_score")}
         if worst_key is not None and worst_score is not None and worst_score < 100.0:
             label, field_name, unit, digits = LANDING_COMPONENT_TEXT[worst_key]
