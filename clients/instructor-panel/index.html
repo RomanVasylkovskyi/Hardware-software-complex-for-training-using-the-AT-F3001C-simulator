@@ -9,7 +9,8 @@
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
   
   <!-- Custom Avionics CSS -->
-  <link rel="stylesheet" href="css/main.css?v=37" />
+  <link rel="stylesheet" href="css/main.css?v=40" />
+  <link rel="stylesheet" href="css/charts.css?v=2" />
 </head>
 <body>
   <!-- HEADER / SYSTEM STATUS BAR -->
@@ -64,8 +65,10 @@
       <button class="nav-tab-btn" data-view="standby" title="Резервні дублюючі прилади">ДУБЛЮЮЧІ</button>
       <button class="nav-tab-btn" data-view="engine" title="Контроль силової установки (EIS)">ДВИГУН (EIS)</button>
       <button class="nav-tab-btn" data-view="copilot" id="btn-tab-copilot" title="AI Copilot: підказки курсанту">COPILOT</button>
-      <button class="nav-tab-btn" data-view="journal" id="btn-tab-journal" title="Журнал польоту (CSV) та заміри затримки">ЖУРНАЛ</button>
-      <button class="nav-tab-btn" data-view="settings" id="btn-tab-settings" title="Налаштування джерела даних та реплею">НАЛАШТУВАННЯ</button>
+      <button class="nav-tab-btn" data-view="journal" id="btn-tab-journal" data-instructor-only title="Журнал польоту (CSV) та заміри затримки">ЖУРНАЛ</button>
+      <button class="nav-tab-btn" data-view="settings" id="btn-tab-settings" data-instructor-only title="Налаштування джерела даних та реплею">НАЛАШТУВАННЯ</button>
+      <button class="nav-tab-btn" data-view="devices" id="btn-tab-devices" data-instructor-only title="Пристрої, підключені до системи">ПРИСТРОЇ</button>
+      <button class="nav-tab-btn" data-view="charts" id="btn-tab-charts" title="Графіки вибраних параметрів">ГРАФІКИ</button>
     </nav>
   </header>
 
@@ -590,6 +593,62 @@
         </div>
       </div>
     </div>
+
+    <div class="panel-card" id="card-charts">
+      <!-- Same charts view as the student page (/charts), inside the instructor panel. -->
+      <div class="panel-charts-toolbar">
+        <label class="ch-window">Вікно:
+          <select id="ch-window">
+            <option value="30">30 с</option>
+            <option value="60">1 хв</option>
+            <option value="120">2 хв</option>
+            <option value="300">5 хв</option>
+          </select>
+        </label>
+        <button id="ch-pause" class="ch-btn" type="button">Пауза</button>
+      </div>
+      <div class="panel-charts-body">
+        <div class="ch-layout">
+          <aside class="ch-sidebar" aria-label="Параметри для графіків">
+            <div class="ch-sidebar-head">
+              <input id="ch-search" class="ch-search" type="search" placeholder="Пошук параметра…" autocomplete="off" />
+              <button id="ch-clear" class="ch-btn" type="button" title="Прибрати всі графіки">Очистити</button>
+            </div>
+            <div id="ch-catalog" class="ch-catalog">
+              <div class="ch-empty">Очікування даних із симулятора…</div>
+            </div>
+          </aside>
+          <div id="ch-grid" class="ch-grid">
+            <div class="ch-empty ch-hint">Оберіть параметри у списку зліва — для кожного з’явиться графік.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel-card" id="card-devices">
+      <div class="panel-body settings-page-body-flat">
+        <div class="settings-view-container">
+          <div class="settings-mode-view journal-view">
+            <div class="settings-view-header">
+              <span class="settings-view-tag">ПК &bull; <span id="devices-count">0</span> &nbsp;|&nbsp; ЕКРАНІВ &bull; <span id="devices-screens">0</span></span>
+              <h2 class="settings-view-title">ПРИСТРОЇ, ПІДКЛЮЧЕНІ ДО СИСТЕМИ</h2>
+            </div>
+            <div id="devices-error" class="journal-error hidden" role="alert"></div>
+            <div class="journal-table-wrap">
+              <table class="journal-table">
+                <thead>
+                  <tr><th>Роль</th><th>Нікнейм</th><th>IP-адреса</th><th>Пристрій / браузер</th><th>Відкриті екрани</th><th>Підключено</th><th>Остання активність</th></tr>
+                </thead>
+                <tbody id="devices-body"></tbody>
+              </table>
+            </div>
+            <p class="flat-desc-text journal-hint">
+              Один рядок &mdash; один ПК (браузер) в одній ролі: вкладки панелі викладача і студентські вкладки того самого ПК показано окремими рядками; рядок &laquo;Викладач &middot; ви&raquo; &mdash; ваш ПК. Студент задає нікнейм на сторінці <code>/student</code> або <code>/charts</code>; планшет &mdash; параметром <code>?device=Планшет%201</code> в адресі.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
   </main>
 
   <!-- Leaflet JS -->
@@ -626,10 +685,14 @@
   <script src="js/standby_gauges.js?v=37"></script>
   <script src="js/engine.js?v=29"></script>
   <script src="js/alerts.js?v=29"></script>
-  <script src="js/settings.js?v=32"></script>
-  <script src="js/latency_probe.js?v=2"></script>
+  <script src="js/settings.js?v=33"></script>
+  <script src="js/latency_probe.js?v=4"></script>
   <script src="js/journal.js?v=1"></script>
+  <script src="js/devices.js?v=4"></script>
+  <script src="js/telemetry_fields.js?v=1"></script>
+  <script src="js/charts.js?v=3"></script>
+  <script src="js/panel_charts.js?v=1"></script>
   <script src="js/copilot.js?v=2"></script>
-  <script src="js/app.js?v=36"></script>
+  <script src="js/app.js?v=39"></script>
 </body>
 </html>

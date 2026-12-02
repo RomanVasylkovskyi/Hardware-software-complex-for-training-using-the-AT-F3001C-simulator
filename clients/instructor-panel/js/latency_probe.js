@@ -26,6 +26,7 @@
   const DISPLAY_WINDOW = 60; // samples behind the on-screen average
   const CLIENT_ID_KEY = 'atf3001c.latencyClientId';
   const DEVICE_LABEL_KEY = 'atf3001c.deviceLabel';
+  const MACHINE_ID_KEY = 'atf3001c.machineId';
 
   function wallNowMs() {
     return performance.timeOrigin + performance.now();
@@ -58,6 +59,20 @@
     return id;
   }
 
+  /**
+   * One id per browser profile, shared by all its tabs: the instructor's device list groups the
+   * screens of one PC by it. The IP alone cannot do that behind Docker Desktop's port forwarding,
+   * where every client shows up with the address of the Docker network gateway.
+   */
+  function machineId() {
+    let id = readStorage(window.localStorage, MACHINE_ID_KEY);
+    if (!id) {
+      id = `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+      writeStorage(window.localStorage, MACHINE_ID_KEY, id);
+    }
+    return id;
+  }
+
   /** Device label: ?device=... (remembered in this browser) or the previously remembered one. */
   function deviceLabel() {
     const fromUrl = new URLSearchParams(window.location.search).get('device');
@@ -79,6 +94,7 @@
       this.getView = getView;
       this.autoPaint = autoPaint;
       this.clientId = clientId();
+      this.machineId = machineId();
       this.device = deviceLabel();
       this.ws = null;
       this.pingTimer = null;
@@ -101,6 +117,47 @@
       this.windowStart = performance.now();
       this.hzPayload = null;
       this.hzFresh = null;
+      // One probe per page; the nickname widget (js/nickname.js) renames this screen through it.
+      window.latencyProbe = this;
+      // A rename in another tab of this browser renames this screen too (same PC, same nickname).
+      window.addEventListener('storage', (event) => {
+        if (event.key !== DEVICE_LABEL_KEY) return;
+        this.device = event.newValue || '';
+        this.sendHello();
+      });
+    }
+
+    /** Rename this screen: remembered in this browser and shown in the instructor's device list. */
+    setNickname(name) {
+      const nickname = String(name || '').trim().slice(0, 64);
+      if (nickname) writeStorage(window.localStorage, DEVICE_LABEL_KEY, nickname);
+      else {
+        try {
+          window.localStorage.removeItem(DEVICE_LABEL_KEY);
+        } catch (e) {
+          console.warn('[LatencyProbe] storage unavailable:', e);
+        }
+      }
+      this.device = nickname;
+      return this.sendHello();
+    }
+
+    /** Register this screen with the gateway (device list). Returns false when not connected. */
+    sendHello() {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+      try {
+        this.ws.send(JSON.stringify({
+          type: 'hello',
+          client_id: this.clientId,
+          machine_id: this.machineId,
+          view: (this.getView && this.getView()) || 'unknown',
+          nickname: this.device,
+        }));
+        return true;
+      } catch (e) {
+        console.warn('[LatencyProbe] hello not sent:', e);
+        return false;
+      }
     }
 
     /** Start pinging and reporting on an open WebSocket. */
@@ -112,6 +169,7 @@
       this.rttMinMs = null;
       this.pingTimer = setInterval(() => this.sendPing(), PING_INTERVAL_MS);
       this.reportTimer = setInterval(() => this.sendReport(), REPORT_INTERVAL_MS);
+      this.sendHello();
       this.sendPing();
     }
 
@@ -208,6 +266,7 @@
       const report = {
         type: 'latency_report',
         client_id: this.clientId,
+        machine_id: this.machineId,
         device: this.device,
         view: (this.getView && this.getView()) || 'unknown',
         user_agent: navigator.userAgent,

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AT-F3001C | Вхід викладача</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #020617; color: #e2e8f0; font-family: system-ui, sans-serif; }
+    body { display: flex; align-items: center; justify-content: center; }
+    form { width: min(360px, 90vw); background: #0b1324; border: 1px solid #1e3a63; border-radius: 8px; padding: 28px; }
+    h1 { margin: 0 0 4px; font-size: 1.1rem; letter-spacing: 0.06em; color: #38bdf8; }
+    p { margin: 0 0 20px; font-size: 0.85rem; color: #94a3b8; }
+    label { display: block; font-size: 0.8rem; color: #94a3b8; margin-bottom: 6px; }
+    input { box-sizing: border-box; width: 100%; padding: 10px 12px; font-size: 1rem; color: #e2e8f0;
+            background: #050a14; border: 1px solid #1e3a63; border-radius: 4px; }
+    input:focus { outline: none; border-color: #38bdf8; }
+    button { margin-top: 16px; width: 100%; padding: 10px; font-size: 0.9rem; font-weight: 700; letter-spacing: 0.06em;
+             color: #020617; background: #38bdf8; border: 0; border-radius: 4px; cursor: pointer; }
+    button:disabled { opacity: 0.6; cursor: default; }
+    .error { margin-top: 12px; min-height: 1.2em; font-size: 0.85rem; color: #fca5a5; }
+    .links { margin-top: 18px; font-size: 0.8rem; color: #64748b; }
+    .links a { color: #7dd3fc; }
+  </style>
+</head>
+<body>
+  <form id="login-form" autocomplete="off">
+    <h1>ПАНЕЛЬ ВИКЛАДАЧА</h1>
+    <p>AT-F3001C · введіть пароль доступу</p>
+    <label for="password">Пароль</label>
+    <input id="password" type="password" required autofocus maxlength="256" />
+    <button id="submit" type="submit">УВІЙТИ</button>
+    <div id="error" class="error" role="alert"></div>
+    <div class="links">Для студентів: <a href="/student">дашборд</a> · <a href="/charts">графіки</a></div>
+  </form>
+  <script>
+    (function () {
+      'use strict';
+      const form = document.getElementById('login-form');
+      const input = document.getElementById('password');
+      const button = document.getElementById('submit');
+      const errorEl = document.getElementById('error');
+
+      // Same rule as the gateway (auth.safe_next): only same-site paths, no open redirect.
+      function nextTarget() {
+        const next = new URLSearchParams(window.location.search).get('next') || '/';
+        return next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') ? next : '/';
+      }
+
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        button.disabled = true;
+        errorEl.textContent = '';
+        try {
+          const res = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: input.value }),
+          });
+          if (res.ok) {
+            // The fragment (#devices, #journal...) never reaches the server, so it is still on this URL.
+            window.location.replace(nextTarget() + window.location.hash);
+            return;
+          }
+          errorEl.textContent = res.status === 401 ? 'Невірний пароль' : `Помилка сервера (HTTP ${res.status})`;
+          input.select();
+        } catch (e) {
+          errorEl.textContent = 'Сервер недоступний';
+        } finally {
+          button.disabled = false;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -8,20 +8,58 @@ import asyncio
 import json
 import logging
 import time
-from typing import Any, Dict, Optional, Set
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Set
 
 from fastapi import WebSocket, WebSocketDisconnect
 
 try:
     from .aggregator import StreamAggregator
     from .config import Settings
-    from .latency_monitor import LatencyMonitor
+    from .latency_monitor import LatencyMonitor, clean_text
 except ImportError:
     from aggregator import StreamAggregator
     from config import Settings
-    from latency_monitor import LatencyMonitor
+    from latency_monitor import LatencyMonitor, clean_text
 
 logger = logging.getLogger("gateway.ws_manager")
+
+NICKNAME_MAX_LEN = 64
+
+
+@dataclass
+class ClientInfo:
+    """A screen connected to /ws/telemetry, as the instructor's device list shows it."""
+
+    ip: str
+    user_agent: str
+    instructor: bool = False  # opened with an instructor login (session cookie)
+    connected_at: float = field(default_factory=time.time)
+    last_seen: float = field(default_factory=time.time)
+    client_id: str = ""
+    machine_id: str = ""  # one per browser profile (localStorage), i.e. per PC in practice
+    view: str = ""
+    nickname: str = ""
+
+    def update(self, data: Dict[str, Any], nickname_key: str) -> None:
+        self.client_id = clean_text(data.get("client_id"), 64) or self.client_id
+        self.machine_id = clean_text(data.get("machine_id"), 64) or self.machine_id
+        self.view = clean_text(data.get("view"), 32) or self.view
+        if nickname_key in data:
+            self.nickname = clean_text(data.get(nickname_key), NICKNAME_MAX_LEN).strip()
+
+    def as_dict(self, now: float) -> Dict[str, Any]:
+        return {
+            "client_id": self.client_id,
+            "machine_id": self.machine_id,
+            "nickname": self.nickname,
+            "view": self.view,
+            "instructor": self.instructor,
+            "ip": self.ip,
+            "user_agent": self.user_agent,
+            "connected_sec": round(now - self.connected_at, 1),
+            "idle_sec": round(now - self.last_seen, 1),
+        }
 
 
 class WebSocketManager:
@@ -37,6 +75,7 @@ class WebSocketManager:
         self.aggregator = aggregator
         self.latency_monitor = latency_monitor
         self.active_connections: Set[WebSocket] = set()
+        self.clients: Dict[WebSocket, ClientInfo] = {}
         self.running = False
         self._broadcast_task: asyncio.Task | None = None
 
@@ -78,19 +117,25 @@ class WebSocketManager:
             except Exception:
                 pass
         self.active_connections.clear()
+        self.clients.clear()
         logger.info("WebSocket broadcast loop stopped.")
 
-    async def connect(self, websocket: WebSocket) -> None:
-        """Accept a new client connection."""
+    async def connect(self, websocket: WebSocket, instructor: bool = False) -> None:
+        """Accept a new client connection; `instructor` marks it in the device list."""
         await websocket.accept()
         self.active_connections.add(websocket)
+        self.clients[websocket] = ClientInfo(
+            ip=websocket.client.host if websocket.client else "",
+            user_agent=clean_text(websocket.headers.get("user-agent"), 200),
+            instructor=instructor,
+        )
         logger.info(
             "Client connected. Active clients: %d", len(self.active_connections)
         )
 
     def disconnect(self, websocket: WebSocket) -> None:
         """Remove a disconnected client."""
-        self.active_connections.discard(websocket)
+        self._forget(websocket)
         logger.info(
             "Client disconnected. Active clients: %d",
             len(self.active_connections),
@@ -105,8 +150,15 @@ class WebSocketManager:
         try:
             data = json.loads(text)
             msg_type = data.get("type")
+            info = self.clients.get(websocket)
+            if info is not None:
+                info.last_seen = time.time()
 
-            if msg_type == "ping":
+            if msg_type == "hello":
+                # Sent on connect and whenever the student changes the nickname.
+                if info is not None:
+                    info.update(data, "nickname")
+            elif msg_type == "ping":
                 # Immediately reply with pong containing client timestamp and server timestamp
                 client_t = data.get("t", 0.0)
                 await websocket.send_text(
@@ -119,6 +171,8 @@ class WebSocketManager:
                     )
                 )
             elif msg_type == "latency_report":
+                if info is not None:
+                    info.update(data, "device")
                 if self.latency_monitor is None:
                     return
                 try:
@@ -177,7 +231,7 @@ class WebSocketManager:
                     )
                     for ws, res in zip(clients, results):
                         if res is not True:
-                            self.active_connections.discard(ws)
+                            self._forget(ws)
             last_sent = loop.time()
 
             self.broadcast_ticks += 1
@@ -203,6 +257,15 @@ class WebSocketManager:
         except (RuntimeError, ConnectionError):
             pass
         return False
+
+    def _forget(self, websocket: WebSocket) -> None:
+        self.active_connections.discard(websocket)
+        self.clients.pop(websocket, None)
+
+    def client_list(self) -> List[Dict[str, Any]]:
+        now = time.time()
+        rows = [info.as_dict(now) for ws, info in self.clients.items() if ws in self.active_connections]
+        return sorted(rows, key=lambda r: (r["nickname"] == "", r["nickname"].lower(), r["ip"]))
 
     def get_stats(self) -> Dict[str, Any]:
         return {

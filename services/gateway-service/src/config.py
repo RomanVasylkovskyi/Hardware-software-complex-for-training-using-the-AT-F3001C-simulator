@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     # Shared secret for control endpoints (replay start/stop/upload, live mode).
     # Empty = control endpoints are open (development only; a warning is logged).
     INSTRUCTOR_TOKEN: str = ""
+    # Password for the instructor page (login form). Empty = the page is open (a warning is logged).
+    # A valid login also authorizes the control endpoints, so the browser needs no token.
+    INSTRUCTOR_PASSWORD: str = ""
+    INSTRUCTOR_SESSION_HOURS: float = 12.0
 
     # Static Web Client Path
     STATIC_DIR: str = ""

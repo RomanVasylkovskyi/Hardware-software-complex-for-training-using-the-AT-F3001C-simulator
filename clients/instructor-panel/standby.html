@@ -5,7 +5,9 @@
   <title>AT-F3001C | Standby Backup Instruments (Analog)</title>
   <script>
     // Seamless single-page redirect to preserve fixed header and avoid popouts
-    window.location.replace('index.html#standby');
+    const q = new URLSearchParams(window.location.search);
+    q.set('view', 'standby');
+    window.location.replace('index.html?' + q.toString());
   </script>
 </head>
 <body style="background:#020617; color:#38bdf8; font-family:sans-serif; display:flex; align-items:center; justify-content:center; height:100vh; margin:0;">

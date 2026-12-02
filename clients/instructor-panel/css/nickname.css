@@ -1,0 +1,41 @@
+/* Nickname field (js/nickname.js) on the student and charts pages. */
+.nick-widget {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  font-size: 0.85em;
+  color: #9ca0a8;
+}
+
+.nick-input {
+  width: 11em;
+  padding: 0.25em 0.5em;
+  font: inherit;
+  color: #e6e7ea;
+  background: #111214;
+  border: 1px solid #3a3d44;
+  border-radius: 4px;
+}
+
+.nick-input:focus {
+  outline: none;
+  border-color: #38bdf8;
+}
+
+.nick-save {
+  padding: 0.25em 0.7em;
+  font: inherit;
+  color: #e6e7ea;
+  background: #2a2d33;
+  border: 1px solid #3a3d44;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.nick-save:hover {
+  border-color: #38bdf8;
+}
+
+.nick-status[data-tone='good'] { color: #22c55e; }
+.nick-status[data-tone='warn'] { color: #eab308; }
+.nick-status[data-tone='bad'] { color: #ef4444; }

@@ -39,6 +39,12 @@ async function controlFetch(url, options = {}) {
   };
 
   let res = await send();
+  if (res.status === 401 && window.instructorAuth && window.instructorAuth.password_required) {
+    // Password login (INSTRUCTOR_PASSWORD): the session expired or was never opened.
+    const back = window.location.pathname + window.location.search + window.location.hash;
+    window.location.assign(`/login.html?next=${encodeURIComponent(back)}`);
+    return res;
+  }
   if (res.status === 401) {
     storeInstructorToken('');
     const entered = window.prompt('Введіть токен інструктора (INSTRUCTOR_TOKEN):');

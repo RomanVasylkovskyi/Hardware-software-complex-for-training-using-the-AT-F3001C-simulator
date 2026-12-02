@@ -1,0 +1,120 @@
+/* Student page shell (student.html): one header, switchable views below it. */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: #1b1c1f;
+  color: #e6e7ea;
+  font: 13px / 1.35 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+.st-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6em 1.2em;
+  padding: 0 1.2em;
+  min-height: 46px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.st-brand {
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #7dd3fc;
+}
+
+.st-tabs {
+  display: flex;
+  align-self: stretch;
+}
+
+.st-tab {
+  display: flex;
+  align-items: center;
+  padding: 0 1em;
+  color: #9ca0a8;
+  text-decoration: none;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-size: 0.9em;
+  border-bottom: 2px solid transparent;
+}
+
+.st-tab:hover {
+  color: #e6e7ea;
+}
+
+.st-tab[aria-current='page'] {
+  color: #e6e7ea;
+  border-bottom-color: #38bdf8;
+}
+
+.st-chart-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.8em;
+}
+
+.st-chart-controls[hidden] {
+  display: none;
+}
+
+.st-nick {
+  margin-left: auto;
+}
+
+.st-conn {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  color: #9ca0a8;
+}
+
+.st-dot {
+  width: 0.65em;
+  height: 0.65em;
+  border-radius: 50%;
+  background: #6b7280;
+}
+
+.st-dot[data-state='ok'] { background: #22c55e; }
+.st-dot[data-state='wait'] { background: #eab308; }
+.st-dot[data-state='bad'] { background: #ef4444; }
+
+.st-views {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.st-view {
+  position: absolute;
+  inset: 0;
+}
+
+.st-view[hidden] {
+  display: none;
+}
+
+.st-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+@media (max-width: 800px) {
+  .st-header {
+    padding: 0.4em 0.8em;
+  }
+  .st-nick {
+    margin-left: 0;
+  }
+}

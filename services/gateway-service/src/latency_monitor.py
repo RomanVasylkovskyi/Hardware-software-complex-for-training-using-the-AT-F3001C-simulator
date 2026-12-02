@@ -117,7 +117,7 @@ def _finite(value: Any) -> Optional[float]:
     return value if math.isfinite(value) else None
 
 
-def _clean_text(value: Any, limit: int) -> str:
+def clean_text(value: Any, limit: int) -> str:
     if not isinstance(value, str):
         return ""
     return "".join(ch for ch in value if ch.isprintable())[:limit]
@@ -152,7 +152,7 @@ class LatencyMonitor:
         Accept a client's latency report. Returns the number of samples kept.
         Raises ValueError for a malformed report.
         """
-        client_id = _clean_text(report.get("client_id"), 64)
+        client_id = clean_text(report.get("client_id"), 64)
         if not client_id:
             raise ValueError("latency_report without client_id")
         raw_samples = report.get("samples")
@@ -168,15 +168,16 @@ class LatencyMonitor:
                 del self.clients[oldest.client_id]
             state = ClientLatencyState(
                 client_id=client_id,
-                view=_clean_text(report.get("view"), 32) or "unknown",
-                device=_clean_text(report.get("device"), 64),
-                user_agent=_clean_text(report.get("user_agent"), 200),
+                view=clean_text(report.get("view"), 32) or "unknown",
+                device=clean_text(report.get("device"), 64),
+                user_agent=clean_text(report.get("user_agent"), 200),
             )
             self.clients[client_id] = state
 
         state.reports += 1
         state.last_report = time.time()
-        state.view = _clean_text(report.get("view"), 32) or state.view
+        state.view = clean_text(report.get("view"), 32) or state.view
+        state.device = clean_text(report.get("device"), 64)  # the screen may be renamed at any time
         state.rtt_ms = _finite(report.get("rtt_ms"))
         state.rtt_min_ms = _finite(report.get("rtt_min_ms"))
         state.hz_payload = _finite(report.get("hz_payload"))

@@ -3,21 +3,69 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AT-F3001C | Студентський дашборд</title>
-  <link rel="stylesheet" href="css/student_values.css" />
-  <style>
-    html,
-    body {
-      margin: 0;
-      height: 100%;
-      background-color: #808080;
-    }
-  </style>
+  <title>AT-F3001C | Курсант</title>
+  <link rel="stylesheet" href="css/student_app.css?v=2" />
+  <link rel="stylesheet" href="css/student_values.css?v=2" />
+  <link rel="stylesheet" href="css/charts.css?v=2" />
+  <link rel="stylesheet" href="css/nickname.css?v=1" />
 </head>
 <body>
-  <aside id="stu-values" class="sv-panel" aria-label="Параметри польоту"></aside>
+  <!-- One header for both views (/student and /charts); only the content below it switches. -->
+  <header class="st-header">
+    <span class="st-brand">AT-F3001C</span>
+    <nav class="st-tabs" aria-label="Розділи">
+      <a class="st-tab" href="/student#all" data-tab="all">Головна</a>
+      <a class="st-tab" href="/student#pfd" data-tab="pfd">PFD</a>
+      <a class="st-tab" href="/student#nd" data-tab="nd">ND карта</a>
+      <a class="st-tab" href="/student#standby" data-tab="standby">Дублюючі</a>
+      <a class="st-tab" href="/student#engine" data-tab="engine">Двигун (EIS)</a>
+      <a class="st-tab" href="/student" data-tab="values">Параметри польоту</a>
+      <a class="st-tab" href="/charts" data-tab="charts">Графіки</a>
+    </nav>
+    <span class="st-chart-controls" id="st-chart-controls">
+      <label class="ch-window">Вікно:
+        <select id="ch-window">
+          <option value="30">30 с</option>
+          <option value="60">1 хв</option>
+          <option value="120">2 хв</option>
+          <option value="300">5 хв</option>
+        </select>
+      </label>
+      <button id="ch-pause" class="ch-btn" type="button">Пауза</button>
+    </span>
+    <span class="st-nick" id="st-nick"></span>
+    <span class="st-conn"><span class="st-dot" id="st-dot"></span><span id="st-conn-text">підключення…</span></span>
+  </header>
 
-  <script src="js/latency_probe.js?v=2"></script>
-  <script src="js/student_values.js"></script>
+  <div class="st-views">
+    <!-- Instrument tabs: the panel's own views in embedded mode (index.html?embed=1), one frame for all of them. -->
+    <section class="st-view" data-view="instruments" id="st-instruments" hidden></section>
+    <section class="st-view" data-view="values">
+      <aside id="stu-values" class="sv-panel" aria-label="Параметри польоту"></aside>
+    </section>
+    <section class="st-view" data-view="charts" hidden>
+      <div class="ch-layout">
+        <aside class="ch-sidebar" aria-label="Параметри для графіків">
+          <div class="ch-sidebar-head">
+            <input id="ch-search" class="ch-search" type="search" placeholder="Пошук параметра…" autocomplete="off" />
+            <button id="ch-clear" class="ch-btn" type="button" title="Прибрати всі графіки">Очистити</button>
+          </div>
+          <div id="ch-catalog" class="ch-catalog">
+            <div class="ch-empty">Очікування даних із симулятора…</div>
+          </div>
+        </aside>
+        <main id="ch-grid" class="ch-grid">
+          <div class="ch-empty ch-hint">Оберіть параметри у списку зліва — для кожного з’явиться графік.</div>
+        </main>
+      </div>
+    </section>
+  </div>
+
+  <script src="js/latency_probe.js?v=4"></script>
+  <script src="js/telemetry_fields.js?v=1"></script>
+  <script src="js/nickname.js?v=2"></script>
+  <script src="js/student_values.js?v=3"></script>
+  <script src="js/charts.js?v=3"></script>
+  <script src="js/student_app.js?v=2"></script>
 </body>
 </html>

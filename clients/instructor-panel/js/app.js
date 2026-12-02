@@ -4,6 +4,8 @@
  */
 
 class InstructorPanelApp {
+  static INSTRUCTOR_VIEWS = ['journal', 'settings', 'devices'];
+
   constructor() {
     this.ws = null;
     this.isConnected = false;
@@ -12,7 +14,11 @@ class InstructorPanelApp {
     // Latency & packet rate tracking. The probe measures UDP receive -> frame on screen
     // and reports it to the gateway (see js/latency_probe.js).
     this.latencyMs = 0;
-    this.probe = new LatencyProbe({ getView: () => this.activeView });
+    // ?embed=1: the instrument views inside the student page (student.html) - no header, no sound,
+    // and the device list counts this frame as a student screen.
+    this.embedded = new URLSearchParams(window.location.search).get('embed') === '1';
+    if (this.embedded) document.body.classList.add('embedded');
+    this.probe = new LatencyProbe({ getView: () => (this.embedded ? `student-${this.activeView}` : this.activeView) });
     this.packetCount = 0;
     this.currentHz = 0;
     this.lastHzTime = performance.now();
@@ -61,8 +67,15 @@ class InstructorPanelApp {
     this.lastPayload = null; // Cached last telemetry payload for instant view transitions
     window.app = this;
 
+    // Instructor-only views (journal, settings, devices) are hidden for tablets without a login;
+    // the gateway enforces the same rule on its endpoints.
+    this.isInstructor = true;
+
+    if (this.embedded && window.cockpitAudio) window.cockpitAudio.isMuted = true;
+
     // Bind event listeners
     this.bindEvents();
+    this.loadAuthSession();
 
     // Start clock timer
     setInterval(() => this.updateClocks(), 500);
@@ -120,9 +133,10 @@ class InstructorPanelApp {
     // Global SPA Navigation Tabs & Section Switchers
     document.querySelectorAll('.nav-tab-btn, .btn-switch-view').forEach(btn => {
       btn.addEventListener('click', (e) => {
-        e.preventDefault();
         const view = btn.dataset.view;
-        if (view) this.setView(view);
+        if (!view) return; // plain links (e.g. ГРАФІКИ) open normally
+        e.preventDefault();
+        this.setView(view);
       });
     });
 
@@ -183,9 +197,26 @@ class InstructorPanelApp {
     });
   }
 
+  async loadAuthSession() {
+    try {
+      const res = await fetch('/api/auth/session', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const session = await res.json();
+      window.instructorAuth = session; // read by controlFetch (js/settings.js)
+      this.isInstructor = Boolean(session.instructor);
+    } catch (e) {
+      // Unknown: keep the tabs; every instructor endpoint still answers 401 without a login.
+      console.warn('[IOS] Cannot read the login state:', e);
+      return;
+    }
+    document.body.classList.toggle('not-instructor', !this.isInstructor);
+    if (!this.isInstructor && InstructorPanelApp.INSTRUCTOR_VIEWS.includes(this.activeView)) this.setView('all');
+  }
+
   setView(viewName) {
-    const validViews = ['all', 'pfd', 'nd', 'standby', 'engine', 'settings', 'journal', 'copilot'];
+    const validViews = ['all', 'pfd', 'nd', 'standby', 'engine', 'settings', 'journal', 'copilot', 'devices', 'charts'];
     if (!validViews.includes(viewName)) viewName = 'all';
+    if (!this.isInstructor && InstructorPanelApp.INSTRUCTOR_VIEWS.includes(viewName)) viewName = 'all';
 
     this.activeView = viewName;
 
@@ -203,10 +234,18 @@ class InstructorPanelApp {
       this.settingsManager.onViewActivated();
     }
 
-    // Journal page polls the gateway only while it is open
+    // Journal and device pages poll the gateway only while they are open
     if (window.flightJournal) {
       if (viewName === 'journal') window.flightJournal.onViewActivated();
       else window.flightJournal.onViewDeactivated();
+    }
+    if (window.devicesPanel) {
+      if (viewName === 'devices') window.devicesPanel.onViewActivated();
+      else window.devicesPanel.onViewDeactivated();
+    }
+    if (window.panelCharts) {
+      if (viewName === 'charts') window.panelCharts.onViewActivated();
+      else window.panelCharts.onViewDeactivated();
     }
 
 
@@ -293,6 +332,7 @@ class InstructorPanelApp {
       console.warn('[IOS Gateway] Disconnected.');
       this.isConnected = false;
       this.stopPingLoop();
+      if (window.panelCharts) window.panelCharts.onDisconnect();
       this.updateConnectionUI('DISCONNECTED', '#ef4444');
       this.markAllOffline();
       this.scheduleReconnect();
@@ -354,6 +394,7 @@ class InstructorPanelApp {
 
     // Cache latest payload for fast transitions
     this.lastPayload = payload;
+    if (window.panelCharts) window.panelCharts.onPayload(payload);
 
     // Update Service Statuses
     if (payload.service_status) {

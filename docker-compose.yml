@@ -63,6 +63,7 @@ services:
       - AIRPORT_ICAO=${AIRPORT_ICAO:-UKLL}
       - RUNWAY_IDENT=${RUNWAY_IDENT:-13}
       - INSTRUCTOR_TOKEN=${INSTRUCTOR_TOKEN:-}
+      - INSTRUCTOR_PASSWORD=${INSTRUCTOR_PASSWORD:-}
       - JOURNAL_MAX_RATE_HZ=${JOURNAL_MAX_RATE_HZ:-50}
       # YOLO11 runway vision: the client runs on the X-Plane PC (services/vision-service)
       - VISION_ENABLED=${VISION_ENABLED:-false}

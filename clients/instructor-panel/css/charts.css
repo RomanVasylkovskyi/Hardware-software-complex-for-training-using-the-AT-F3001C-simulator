@@ -1,0 +1,189 @@
+/* Charts view of the student page (/charts): selectable flight parameters on rolling time charts. */
+.ch-window {
+  color: #9ca0a8;
+}
+
+.ch-window select,
+.ch-search,
+.ch-btn {
+  font: inherit;
+  color: #e6e7ea;
+  background: #111214;
+  border: 1px solid #3a3d44;
+  border-radius: 4px;
+  padding: 0.3em 0.6em;
+}
+
+.ch-btn {
+  background: #2a2d33;
+  cursor: pointer;
+}
+
+.ch-btn:hover,
+.ch-search:focus {
+  outline: none;
+  border-color: #38bdf8;
+}
+
+.ch-btn[aria-pressed='true'] {
+  border-color: #eab308;
+  color: #eab308;
+}
+
+.ch-layout {
+  position: absolute; /* fills its view under the shared header (student.html) */
+  inset: 0;
+  display: flex;
+}
+
+.ch-sidebar {
+  width: 300px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.ch-sidebar-head {
+  display: flex;
+  gap: 0.5em;
+  padding: 0.7em;
+}
+
+.ch-search {
+  flex: 1;
+  min-width: 0;
+}
+
+.ch-catalog {
+  flex: 1;
+  overflow: auto;
+  padding: 0 0.7em 1em;
+}
+
+.ch-group-title {
+  margin: 0.9em 0 0.3em;
+  font-size: 0.78em;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #7dd3fc;
+}
+
+.ch-param {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5em;
+  padding: 0.2em 0.3em;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.ch-param:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.ch-param input {
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.ch-param-unit {
+  margin-left: auto;
+  color: #6b7280;
+  font-size: 0.85em;
+}
+
+.ch-grid {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 0.8em;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  grid-auto-rows: 230px;
+  gap: 0.8em;
+  align-content: start;
+}
+
+.ch-card {
+  display: flex;
+  flex-direction: column;
+  background: #111214;
+  border: 1px solid #2a2d33;
+  border-radius: 6px;
+  min-width: 0;
+}
+
+.ch-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6em;
+  padding: 0.45em 0.7em;
+  border-bottom: 1px solid #2a2d33;
+}
+
+.ch-card-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ch-card-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: #38bdf8;
+}
+
+.ch-card-close {
+  border: 0;
+  background: none;
+  color: #6b7280;
+  font-size: 1.1em;
+  cursor: pointer;
+  padding: 0 0.2em;
+}
+
+.ch-card-close:hover {
+  color: #ef4444;
+}
+
+.ch-canvas-wrap {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.ch-canvas-wrap canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.ch-empty {
+  padding: 1em 0.3em;
+  color: #6b7280;
+}
+
+.ch-hint {
+  grid-column: 1 / -1;
+  align-self: start;
+}
+
+@media (max-width: 800px) {
+  .ch-layout {
+    flex-direction: column;
+  }
+  .ch-sidebar {
+    width: auto;
+    max-height: 40vh;
+    border-right: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .ch-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1321,6 +1321,14 @@ main.dashboard-grid {
   display: none !important;
 }
 
+#card-devices {
+  display: none !important;
+}
+
+#card-charts {
+  display: none !important;
+}
+
 body.mode-all main.dashboard-grid {
   grid-template-columns: 1fr 1fr;
   grid-template-rows: 1.25fr 1fr;
@@ -1373,6 +1381,8 @@ body.mode-standby main.dashboard-grid,
 body.mode-engine main.dashboard-grid,
 body.mode-settings main.dashboard-grid,
 body.mode-journal main.dashboard-grid,
+body.mode-devices main.dashboard-grid,
+body.mode-charts main.dashboard-grid,
 body.mode-copilot main.dashboard-grid {
   grid-template-columns: 1fr !important;
   grid-template-rows: 1fr !important;
@@ -3362,4 +3372,102 @@ body.mode-copilot #card-copilot {
   .nav-tab-btn {
     padding: 0 7px !important;
   }
+}
+
+/* ================= CONNECTED DEVICES (instructor) ================= */
+body.mode-devices #card-pfd,
+body.mode-devices #card-nd,
+body.mode-devices #card-standby,
+body.mode-devices #card-engine,
+body.mode-devices #card-analysis {
+  display: none !important;
+}
+body.mode-devices #card-devices {
+  display: flex !important;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+}
+.devices-unnamed {
+  color: var(--text-dim);
+  font-style: italic;
+}
+.devices-role {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 3px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border: 1px solid #334155;
+  color: #94a3b8;
+}
+.devices-role-instructor {
+  color: #fde68a;
+  border-color: #b45309;
+  background: rgba(180, 83, 9, 0.18);
+}
+.devices-role-student {
+  color: #7dd3fc;
+  border-color: #0369a1;
+  background: rgba(3, 105, 161, 0.18);
+}
+.devices-role-tablet {
+  color: #86efac;
+  border-color: #15803d;
+  background: rgba(21, 128, 61, 0.15);
+}
+.journal-table tr.devices-instructor td {
+  background: rgba(180, 83, 9, 0.07);
+}
+.journal-table tr.devices-self td:first-child {
+  box-shadow: inset 3px 0 0 #f59e0b;
+}
+/* Instructor-only tabs are hidden on tablets and other screens without an instructor login. */
+body.not-instructor [data-instructor-only] {
+  display: none !important;
+}
+a.nav-tab-btn {
+  text-decoration: none;
+}
+
+/* ================= PARAMETER CHARTS (same view as /charts, css/charts.css) ================= */
+body.mode-charts #card-pfd,
+body.mode-charts #card-nd,
+body.mode-charts #card-standby,
+body.mode-charts #card-engine,
+body.mode-charts #card-analysis {
+  display: none !important;
+}
+body.mode-charts #card-charts {
+  display: flex !important;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  font: 13px / 1.35 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: #e6e7ea;
+}
+.panel-charts-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.8em;
+  padding: 0.5em 0.8em;
+  border-bottom: 1px solid #16243a;
+}
+.panel-charts-body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+/* ================= EMBEDDED IN THE STUDENT PAGE (?embed=1) ================= */
+body.embedded header.ios-header {
+  display: none !important;
+}
+body.embedded main.dashboard-grid {
+  height: 100vh;
+  height: 100dvh;
 }

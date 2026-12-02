@@ -10,22 +10,25 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 import httpx
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from pydantic import BaseModel, Field
 
 try:
+    from . import auth
     from .aggregator import StreamAggregator
     from .config import settings
     from .flight_journal import FlightJournal, JournalError
     from .latency_monitor import LatencyMonitor
     from .ws_manager import WebSocketManager
 except ImportError:
+    import auth
     from aggregator import StreamAggregator
     from config import settings
     from flight_journal import FlightJournal, JournalError
@@ -62,25 +65,33 @@ aggregator.analytics_listeners.append(journal.on_analytics)
 latency_monitor.sample_listeners.append(journal.on_latency_samples)
 
 
-def require_instructor(x_instructor_token: Optional[str] = Header(default=None)) -> None:
+def is_instructor(request: Request, token: Optional[str] = None) -> bool:
+    """Logged in with INSTRUCTOR_PASSWORD, or sent INSTRUCTOR_TOKEN (scripts, vision client)."""
+    if not settings.INSTRUCTOR_TOKEN and not settings.INSTRUCTOR_PASSWORD:
+        return True  # development machine: nothing configured
+    if settings.INSTRUCTOR_TOKEN and token and secrets.compare_digest(token, settings.INSTRUCTOR_TOKEN):
+        return True
+    return auth.session_valid(request.cookies.get(auth.COOKIE_NAME), settings.INSTRUCTOR_PASSWORD)
+
+
+def require_instructor(request: Request, x_instructor_token: Optional[str] = Header(default=None)) -> None:
     """
-    Guard for endpoints that change what every station sees (replay, live mode, uploads).
-    Students and tablets on the same Wi-Fi only need the read-only WebSocket stream.
+    Guard for endpoints that change what every station sees (replay, live mode, uploads)
+    and for instructor-only data. Students and tablets only need the read-only WebSocket stream.
     """
-    expected = settings.INSTRUCTOR_TOKEN
-    if not expected:
-        return
-    if not x_instructor_token or not secrets.compare_digest(x_instructor_token, expected):
-        raise HTTPException(status_code=401, detail="Instructor token required")
+    if not is_instructor(request, x_instructor_token):
+        raise HTTPException(status_code=401, detail="Instructor login required")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifecycle manager for startup and shutdown background tasks."""
     logger.info("Initializing Gateway Service on port %d...", settings.PORT)
-    if not settings.INSTRUCTOR_TOKEN:
+    if not settings.INSTRUCTOR_PASSWORD:
+        logger.warning("INSTRUCTOR_PASSWORD is not set: the instructor page is open to every client on the network.")
+    if not settings.INSTRUCTOR_TOKEN and not settings.INSTRUCTOR_PASSWORD:
         logger.warning(
-            "INSTRUCTOR_TOKEN is not set: replay/live/upload control endpoints are open to every client on the network."
+            "Neither INSTRUCTOR_PASSWORD nor INSTRUCTOR_TOKEN is set: control endpoints are open to every client."
         )
     await aggregator.start()
     await ws_manager.start()
@@ -111,6 +122,21 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def instructor_page_guard(request: Request, call_next):
+    """The instructor page (/ and /index.html) needs a login; tablet screens (?view=pfd...) do not."""
+    if (
+        settings.INSTRUCTOR_PASSWORD
+        and request.method == "GET"
+        and request.url.path in ("/", "/index.html")
+        and request.query_params.get("view") not in auth.TABLET_VIEWS
+        and not is_instructor(request)
+    ):
+        target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+        return RedirectResponse(f"/login.html?next={quote(target, safe='')}", status_code=303)
+    return await call_next(request)
+
+
 @app.get("/health", summary="Service Health Check")
 async def health_check() -> Dict[str, Any]:
     """Basic health check indicating gateway operational status and microservice reachability."""
@@ -137,7 +163,41 @@ async def get_system_status() -> Dict[str, Any]:
 
 @app.get("/api/auth/check", summary="Validate Instructor Token", dependencies=[Depends(require_instructor)])
 async def auth_check() -> Dict[str, Any]:
-    return {"status": "ok", "auth_required": bool(settings.INSTRUCTOR_TOKEN)}
+    return {"status": "ok", "auth_required": bool(settings.INSTRUCTOR_TOKEN or settings.INSTRUCTOR_PASSWORD)}
+
+
+class LoginRequest(BaseModel):
+    password: str = Field(..., max_length=256)
+
+
+@app.get("/api/auth/session", summary="Is This Browser Logged In as the Instructor")
+async def auth_session(request: Request) -> Dict[str, Any]:
+    return {"password_required": bool(settings.INSTRUCTOR_PASSWORD), "instructor": is_instructor(request)}
+
+
+@app.post("/api/auth/login", summary="Instructor Login (INSTRUCTOR_PASSWORD)")
+async def auth_login(credentials: LoginRequest) -> JSONResponse:
+    if not settings.INSTRUCTOR_PASSWORD:
+        return JSONResponse({"status": "ok", "password_required": False})
+    if not auth.password_matches(credentials.password, settings.INSTRUCTOR_PASSWORD):
+        logger.warning("Rejected instructor login attempt")
+        raise HTTPException(status_code=401, detail="Невірний пароль")
+    lifetime = settings.INSTRUCTOR_SESSION_HOURS * 3600.0
+    response = JSONResponse({"status": "ok", "password_required": True})
+    response.set_cookie(
+        auth.COOKIE_NAME,
+        auth.make_session(settings.INSTRUCTOR_PASSWORD, lifetime),
+        max_age=int(lifetime),
+        httponly=True,
+        samesite="strict",
+        path="/",
+    )
+    return response
+
+
+@app.get("/api/clients", summary="Screens Connected to the Stream", dependencies=[Depends(require_instructor)])
+async def connected_clients() -> Dict[str, Any]:
+    return {"clients": ws_manager.client_list()}
 
 
 @app.get("/api/telemetry", summary="Latest Unified Payload Snapshot")
@@ -435,7 +495,9 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
     Streams unified avionics payloads at 20-30 Hz (<50ms latency).
     Supports client ping/pong for ultra-accurate roundtrip latency monitoring.
     """
-    await ws_manager.connect(websocket)
+    # Only a password login identifies the instructor; with no password nobody is marked.
+    instructor = auth.session_valid(websocket.cookies.get(auth.COOKIE_NAME), settings.INSTRUCTOR_PASSWORD)
+    await ws_manager.connect(websocket, instructor=instructor)
     try:
         while True:
             text = await websocket.receive_text()
@@ -451,17 +513,20 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
 static_dir = settings.resolve_static_dir()
 
 
+@app.get("/charts", summary="Student Dashboard, Charts Tab (read-only)")
 @app.get("/student", summary="Student Dashboard (read-only)", include_in_schema=True)
 async def student_dashboard() -> FileResponse:
     """
-    Read-only web dashboard for student PCs: telemetry, map and AI analysis.
+    Read-only web dashboard for student PCs: all flight values (/student) and parameter charts
+    (/charts) in one page that switches tabs without reloading.
     Uses the same /ws/telemetry stream as the instructor panel and has no control actions.
     Registered before the static mount at "/", which would otherwise shadow this path.
     """
     page = static_dir / "student.html"
     if not page.is_file():
         raise HTTPException(status_code=404, detail="Student dashboard is not deployed")
-    return FileResponse(page, media_type="text/html")
+    # no-cache: browsers revalidate, so an updated page is picked up on the next reload.
+    return FileResponse(page, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
 if static_dir.exists():
     logger.info("Mounting Instructor Panel static directory from: %s", static_dir)
