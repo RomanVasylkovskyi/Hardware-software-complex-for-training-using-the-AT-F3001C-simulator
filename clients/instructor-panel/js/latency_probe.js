@@ -73,14 +73,63 @@
     return id;
   }
 
+  /**
+   * The screen name is kept in localStorage and mirrored in a cookie: some browser privacy settings
+   * (e.g. Firefox with site data blocked or cleared) drop one of them, and the name must survive a
+   * reload and a browser restart.
+   */
+  const LABEL_COOKIE = 'atf3001c_device_label';
+  const LABEL_COOKIE_MAX_AGE = 60 * 60 * 24 * 365 * 5;
+
+  function readLabelCookie() {
+    try {
+      const pair = document.cookie.split('; ').find((c) => c.startsWith(`${LABEL_COOKIE}=`));
+      return pair ? decodeURIComponent(pair.slice(LABEL_COOKIE.length + 1)) : '';
+    } catch (e) {
+      console.warn('[LatencyProbe] cookie unavailable:', e);
+      return '';
+    }
+  }
+
+  function writeLabelCookie(value) {
+    try {
+      document.cookie = value
+        ? `${LABEL_COOKIE}=${encodeURIComponent(value)}; Max-Age=${LABEL_COOKIE_MAX_AGE}; Path=/; SameSite=Lax`
+        : `${LABEL_COOKIE}=; Max-Age=0; Path=/; SameSite=Lax`;
+    } catch (e) {
+      console.warn('[LatencyProbe] cookie unavailable:', e);
+    }
+  }
+
+  const DeviceLabelStore = {
+    get() {
+      return (readStorage(window.localStorage, DEVICE_LABEL_KEY) || readLabelCookie()).slice(0, 64);
+    },
+    /** Returns true when the browser kept the name (in either place). */
+    set(value) {
+      const label = String(value || '').trim().slice(0, 64);
+      if (label) writeStorage(window.localStorage, DEVICE_LABEL_KEY, label);
+      else {
+        try {
+          window.localStorage.removeItem(DEVICE_LABEL_KEY);
+        } catch (e) {
+          console.warn('[LatencyProbe] storage unavailable:', e);
+        }
+      }
+      writeLabelCookie(label);
+      return DeviceLabelStore.get() === label;
+    },
+  };
+  window.DeviceLabelStore = DeviceLabelStore;
+
   /** Device label: ?device=... (remembered in this browser) or the previously remembered one. */
   function deviceLabel() {
     const fromUrl = new URLSearchParams(window.location.search).get('device');
     if (fromUrl) {
-      writeStorage(window.localStorage, DEVICE_LABEL_KEY, fromUrl.slice(0, 64));
+      DeviceLabelStore.set(fromUrl);
       return fromUrl.slice(0, 64);
     }
-    return readStorage(window.localStorage, DEVICE_LABEL_KEY);
+    return DeviceLabelStore.get();
   }
 
   class LatencyProbe {
@@ -130,14 +179,7 @@
     /** Rename this screen: remembered in this browser and shown in the instructor's device list. */
     setNickname(name) {
       const nickname = String(name || '').trim().slice(0, 64);
-      if (nickname) writeStorage(window.localStorage, DEVICE_LABEL_KEY, nickname);
-      else {
-        try {
-          window.localStorage.removeItem(DEVICE_LABEL_KEY);
-        } catch (e) {
-          console.warn('[LatencyProbe] storage unavailable:', e);
-        }
-      }
+      this.nicknameStored = DeviceLabelStore.set(nickname);
       this.device = nickname;
       return this.sendHello();
     }

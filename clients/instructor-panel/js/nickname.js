@@ -9,14 +9,9 @@
   const STATUS_CLEAR_MS = 2500;
   const DEVICE_LABEL_KEY = 'atf3001c.deviceLabel'; // same key as js/latency_probe.js
 
-  /** The page may mount the widget before its LatencyProbe exists. */
+  /** The page may mount the widget before its LatencyProbe exists (store from js/latency_probe.js). */
   function storedNickname() {
-    try {
-      return window.localStorage.getItem(DEVICE_LABEL_KEY) || '';
-    } catch (e) {
-      console.warn('[Nickname] storage unavailable:', e);
-      return '';
-    }
+    return window.DeviceLabelStore ? window.DeviceLabelStore.get() : '';
   }
 
   function mount(container) {
@@ -54,9 +49,15 @@
       }
       const sent = p.setNickname(input.value);
       input.value = p.device;
-      // Not connected yet: the name is remembered and sent with the next connection.
-      status.textContent = sent ? 'збережено' : 'буде надіслано після підключення';
-      status.dataset.tone = sent ? 'good' : 'warn';
+      if (p.nicknameStored === false) {
+        // The browser refuses to keep site data: the name lasts only until the page is reloaded.
+        status.textContent = 'браузер не зберігає дані сайту, ім’я зникне після перезавантаження';
+        status.dataset.tone = 'bad';
+      } else {
+        // Not connected yet: the name is remembered and sent with the next connection.
+        status.textContent = sent ? 'збережено' : 'буде надіслано після підключення';
+        status.dataset.tone = sent ? 'good' : 'warn';
+      }
       clearTimeout(clearTimer);
       clearTimer = setTimeout(() => { status.textContent = ''; }, STATUS_CLEAR_MS);
     }

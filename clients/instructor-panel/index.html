@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
   
   <!-- Custom Avionics CSS -->
-  <link rel="stylesheet" href="css/main.css?v=40" />
+  <link rel="stylesheet" href="css/main.css?v=41" />
   <link rel="stylesheet" href="css/charts.css?v=2" />
 </head>
 <body>
@@ -558,7 +558,7 @@
             <div class="journal-table-wrap">
               <table class="journal-table">
                 <thead>
-                  <tr><th>Сесія (UTC)</th><th>Курсант</th><th>Сценарій</th><th>Трив., с</th><th>Рядків</th><th>Оцінка посадки</th><th>Файли</th></tr>
+                  <tr><th>Сесія (UTC)</th><th>Курсант</th><th>Сценарій</th><th>Трив., с</th><th>Рядків</th><th>Оцінка посадки</th><th>Файли</th><th></th></tr>
                 </thead>
                 <tbody id="journal-sessions-body"></tbody>
               </table>
@@ -583,7 +583,7 @@
               </table>
             </div>
             <p class="flat-desc-text journal-hint">
-              Назву екрана задає параметр <code>?device=Планшет%201</code> в адресі сторінки. Заміри за час запису зберігаються в <code>latency.csv</code> сесії.
+              Назву екрана задає параметр <code>?device=Планшет%201</code> в адресі сторінки. Заміри ведуться лише під час запису журналу і зберігаються в <code>latency.csv</code> сесії.
             </p>
             <div class="settings-actions">
               <button id="btn-latency-reset" class="btn-action danger">СКИНУТИ СТАТИСТИКУ</button>
@@ -686,8 +686,8 @@
   <script src="js/engine.js?v=29"></script>
   <script src="js/alerts.js?v=29"></script>
   <script src="js/settings.js?v=33"></script>
-  <script src="js/latency_probe.js?v=4"></script>
-  <script src="js/journal.js?v=1"></script>
+  <script src="js/latency_probe.js?v=5"></script>
+  <script src="js/journal.js?v=4"></script>
   <script src="js/devices.js?v=4"></script>
   <script src="js/telemetry_fields.js?v=1"></script>
   <script src="js/charts.js?v=3"></script>

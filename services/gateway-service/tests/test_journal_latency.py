@@ -280,21 +280,38 @@ class TestJournalApi(unittest.TestCase):
         zip_res = client.get(f"/api/journal/sessions/{sid}/archive")
         self.assertEqual(zip_res.headers["content-type"], "application/zip")
 
+        self.assertEqual(client.delete(f"/api/journal/sessions/{sid}").status_code, 401)
+        self.assertEqual(client.delete("/api/journal/sessions/not-a-session", headers=auth).status_code, 404)
+        self.assertEqual(client.delete(f"/api/journal/sessions/{sid}", headers=auth).status_code, 200)
+        listed = [x["session_id"] for x in client.get("/api/journal/sessions").json()["sessions"]]
+        self.assertNotIn(sid, listed)
+
         self.assertIn("clients", client.get("/api/latency").json())
         self.assertEqual(client.post("/api/latency/reset").status_code, 401)
         self.assertEqual(client.post("/api/latency/reset", headers=auth).status_code, 200)
 
         import main
         self.assertIn("source_time", main.aggregator.get_unified_payload())
-        # Only ping/pong is awaited: broadcast frames depend on live upstream services.
-        with client.websocket_connect("/ws/telemetry") as ws:
-            now = time.time()
-            ws.send_json({"type": "latency_report", "client_id": "tab-1", "device": "Планшет 1",
-                          "view": "pfd", "rtt_ms": 6.0, "rtt_min_ms": 4.0,
-                          "samples": [[now, now + 0.005, now + 0.009, now + 0.020]]})
-            ws.send_json({"type": "ping", "t": 1.0})
-            while ws.receive_json().get("type") != "pong":
-                pass
+        def send_report() -> None:
+            # Only ping/pong is awaited: broadcast frames depend on live upstream services.
+            with client.websocket_connect("/ws/telemetry") as ws:
+                now = time.time()
+                ws.send_json({"type": "latency_report", "client_id": "tab-1", "device": "Планшет 1",
+                              "view": "pfd", "rtt_ms": 6.0, "rtt_min_ms": 4.0,
+                              "samples": [[now, now + 0.005, now + 0.009, now + 0.020]]})
+                ws.send_json({"type": "ping", "t": 1.0})
+                while ws.receive_json().get("type") != "pong":
+                    pass
+
+        # Latency is measured only while the journal records.
+        send_report()
+        self.assertEqual(client.get("/api/latency").json()["clients"], [])
+        active = client.post("/api/journal/start", headers=auth)
+        self.assertEqual(active.status_code, 200)
+        # The session being recorded cannot be deleted.
+        self.assertEqual(client.delete(f"/api/journal/sessions/{active.json()['session_id']}", headers=auth).status_code, 409)
+        send_report()
+        self.assertEqual(client.post("/api/journal/stop", headers=auth).status_code, 200)
         clients = client.get("/api/latency").json()["clients"]
         self.assertEqual(clients[0]["device"], "Планшет 1")
         self.assertAlmostEqual(clients[0]["e2e_ms"]["mean"], 20.0, places=1)

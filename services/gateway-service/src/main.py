@@ -45,6 +45,7 @@ logger = logging.getLogger("gateway.main")
 # Instantiate core components
 aggregator = StreamAggregator(settings)
 latency_monitor = LatencyMonitor()
+latency_monitor.enabled = False  # latency is measured only while the journal records
 ws_manager = WebSocketManager(settings, aggregator, latency_monitor)
 journal = FlightJournal(
     root=settings.resolve_journal_dir(),
@@ -323,16 +324,21 @@ async def journal_status() -> Dict[str, Any]:
 async def journal_start(request: Optional[JournalStartRequest] = None) -> Dict[str, Any]:
     req = request or JournalStartRequest()
     try:
-        return journal.start(student=req.student, scenario=req.scenario, notes=req.notes)
+        status = journal.start(student=req.student, scenario=req.scenario, notes=req.notes)
     except JournalError as e:
         raise HTTPException(status_code=409, detail=str(e))
     except OSError as e:
         logger.exception("Cannot create flight journal session")
         raise HTTPException(status_code=500, detail=f"Cannot create journal files: {e}")
+    # Each recording gets its own latency table.
+    latency_monitor.reset()
+    latency_monitor.enabled = True
+    return status
 
 
 @app.post("/api/journal/stop", summary="Stop Recording the Flight Journal", dependencies=[Depends(require_instructor)])
 async def journal_stop() -> Dict[str, Any]:
+    latency_monitor.enabled = False  # the table keeps the stopped session's figures
     try:
         return journal.stop()
     except JournalError as e:
@@ -371,6 +377,20 @@ async def journal_archive(session_id: str) -> Response:
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="flight_{session_id}.zip"'},
     )
+
+
+@app.delete("/api/journal/sessions/{session_id}", summary="Delete a Recorded Journal Session", dependencies=[Depends(require_instructor)])
+async def journal_delete(session_id: str) -> Dict[str, Any]:
+    try:
+        journal.delete_session(session_id)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except JournalError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except OSError as e:
+        logger.exception("Cannot delete journal session %s", session_id)
+        raise HTTPException(status_code=500, detail=f"Cannot delete journal session: {e}")
+    return {"status": "deleted", "session_id": session_id}
 
 
 # ================= COMPUTER VISION (YOLO11 RUNWAY SEGMENTATION) =================

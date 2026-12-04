@@ -131,6 +131,8 @@ class LatencyMonitor:
         self.sample_listeners: List[SampleListener] = []
         self.started_at = time.time()
         self._last_ingest_source: Optional[float] = None
+        # The gateway turns this on only while the flight journal records (see main.py).
+        self.enabled = True
 
     def reset(self) -> None:
         self.clients.clear()
@@ -139,6 +141,8 @@ class LatencyMonitor:
         self._last_ingest_source = None
 
     def record_ingest(self, source_time: float, gateway_rx_time: float) -> None:
+        if not self.enabled:
+            return
         # telemetry-service resends its last snapshot as a heartbeat: count each frame once.
         if source_time == self._last_ingest_source:
             return
@@ -150,8 +154,10 @@ class LatencyMonitor:
     def add_report(self, report: Dict[str, Any]) -> int:
         """
         Accept a client's latency report. Returns the number of samples kept.
-        Raises ValueError for a malformed report.
+        Raises ValueError for a malformed report. Ignored (returns 0) while the monitor is disabled.
         """
+        if not self.enabled:
+            return 0
         client_id = clean_text(report.get("client_id"), 64)
         if not client_id:
             raise ValueError("latency_report without client_id")

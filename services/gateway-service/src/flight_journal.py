@@ -20,6 +20,7 @@ import io
 import json
 import logging
 import re
+import shutil
 import time
 import zipfile
 from dataclasses import dataclass, field
@@ -428,6 +429,18 @@ class FlightJournal:
         if not path.is_file():
             raise FileNotFoundError(f"{file_name} not found in session {session_id}")
         return path
+
+    def delete_session(self, session_id: str) -> None:
+        """Remove a finished session folder; the session being recorded cannot be deleted."""
+        if not SESSION_ID_RE.match(session_id or ""):
+            raise FileNotFoundError("Unknown session")
+        if self._session is not None and self._session.session_id == session_id:
+            raise JournalError("Stop the recording before deleting this session")
+        path = self.root / session_id
+        if not path.is_dir():
+            raise FileNotFoundError("Unknown session")
+        shutil.rmtree(path)
+        logger.info("Flight journal session deleted: %s", path)
 
     def session_archive(self, session_id: str) -> bytes:
         buffer = io.BytesIO()

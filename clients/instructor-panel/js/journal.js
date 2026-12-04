@@ -194,6 +194,22 @@
       }
     }
 
+    async deleteSession(sessionId, label) {
+      if (!window.confirm(`Видалити запис ${label} разом з усіма файлами? Відновити його буде неможливо.`)) return;
+      try {
+        const res = await controlFetch(`/api/journal/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+        if (!res.ok && res.status !== 404) {
+          this.showError(`Не вдалося видалити запис: ${await readError(res)}`);
+          return;
+        }
+        this.lastSessionsFetch = 0;
+        this.showError('');
+        this.refreshView(false);
+      } catch (e) {
+        this.showError(`Не вдалося видалити запис: ${e.message}`);
+      }
+    }
+
     // ------------------------------------------------------------------ view
 
     async refreshView(force) {
@@ -216,13 +232,13 @@
         const data = await res.json();
         this.renderSessions(Array.isArray(data.sessions) ? data.sessions : []);
       } catch (e) {
-        emptyRow(this.sessionsBody, 7, `Не вдалося отримати список сесій: ${e.message}`);
+        emptyRow(this.sessionsBody, 8, `Не вдалося отримати список сесій: ${e.message}`);
       }
     }
 
     renderSessions(sessions) {
       if (!sessions.length) {
-        emptyRow(this.sessionsBody, 7, 'Записаних сесій ще немає');
+        emptyRow(this.sessionsBody, 8, 'Записаних сесій ще немає');
         return;
       }
       const rows = sessions.map(s => {
@@ -251,6 +267,18 @@
         addLink(`${base}/archive`, 'ZIP');
         Object.keys(s.files || {}).forEach(name => addLink(`${base}/files/${encodeURIComponent(name)}`, name));
         tr.appendChild(links);
+
+        const actions = document.createElement('td');
+        if (!s.recording) {
+          const del = document.createElement('button');
+          del.type = 'button';
+          del.className = 'btn-action danger btn-row';
+          del.textContent = 'ВИДАЛИТИ';
+          del.title = 'Видалити запис і всі його файли';
+          del.addEventListener('click', () => this.deleteSession(s.session_id, started));
+          actions.appendChild(del);
+        }
+        tr.appendChild(actions);
         return tr;
       });
       this.sessionsBody.replaceChildren(...rows);
@@ -276,7 +304,9 @@
       }
       const clients = (data && Array.isArray(data.clients)) ? data.clients : [];
       if (!clients.length) {
-        emptyRow(this.latencyBody, 12, 'Жоден екран ще не надіслав заміри');
+        emptyRow(this.latencyBody, 12, (this.status && this.status.recording)
+          ? 'Жоден екран ще не надіслав заміри'
+          : 'Заміри затримки ведуться лише під час запису: натисніть «Почати запис»');
         return;
       }
       const rows = clients.map(c => {
